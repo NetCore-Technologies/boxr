@@ -291,7 +291,33 @@ func findTrustedIDMapHelper(name string) (string, error) {
 	if info.Mode()&0111 == 0 {
 		return "", fmt.Errorf("refusing %s helper because it is not executable", name)
 	}
+	if err := verifyTrustedHelperDirectories(filepath.Dir(canonical)); err != nil {
+		return "", fmt.Errorf("refusing %s helper path: %w", name, err)
+	}
 	return canonical, nil
+}
+
+func verifyTrustedHelperDirectories(directory string) error {
+	current := filepath.Clean(directory)
+	for {
+		info, err := os.Lstat(current)
+		if err != nil {
+			return fmt.Errorf("inspect directory %s: %w", current, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("directory %s is not a real directory", current)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 {
+			return fmt.Errorf("directory %s must be root-owned and not writable by group or other users", current)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return nil
 }
 
 func idMappedByProcMap(contents []byte, id uint32) (bool, error) {
