@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
+	"syscall"
 	"strings"
 )
 
@@ -226,6 +229,69 @@ func verifyUserNamespaceIdentityMaps(uidMap, gidMap []byte, uid, gid uint32) err
 		return fmt.Errorf("container GID %d is not covered by the active user namespace mapping", gid)
 	}
 	return nil
+}
+
+func installUserNamespaceIDMap(pid int, mapName, helperName string, mappings []IDMapping) error {
+	mapContents, err := formatIDMappings(mappings)
+	if err != nil {
+		return err
+	}
+	procPath := filepath.Join("/proc", strconv.Itoa(pid), mapName)
+	if os.Geteuid() == 0 || len(mappings) == 1 {
+		if err := os.WriteFile(procPath, []byte(mapContents), 0600); err != nil {
+			return fmt.Errorf("write %s: %w", mapName, err)
+		}
+		return nil
+	}
+
+	helper, err := findTrustedIDMapHelper(helperName)
+	if err != nil {
+		return err
+	}
+	arguments := []string{strconv.Itoa(pid)}
+	for _, mapping := range mappings {
+		arguments = append(arguments,
+			strconv.FormatUint(uint64(mapping.ContainerID), 10),
+			strconv.FormatUint(uint64(mapping.HostID), 10),
+			strconv.FormatUint(uint64(mapping.Size), 10),
+		)
+	}
+	command := exec.Command(helper, arguments...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if len(message) > 1024 {
+			message = message[:1024] + "…"
+		}
+		if message == "" {
+			return fmt.Errorf("%s rejected subordinate namespace mappings: %w", helperName, err)
+		}
+		return fmt.Errorf("%s rejected subordinate namespace mappings: %s: %w", helperName, message, err)
+	}
+	return nil
+}
+
+func findTrustedIDMapHelper(name string) (string, error) {
+	candidate, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("%s is required to install subordinate user namespace mappings; install the uidmap package: %w", name, err)
+	}
+	canonical, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s helper: %w", name, err)
+	}
+	info, err := os.Stat(canonical)
+	if err != nil {
+		return "", fmt.Errorf("inspect %s helper: %w", name, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 || info.Mode()&os.ModeSetuid == 0 || info.Mode().Perm()&0022 != 0 || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("refusing untrusted %s helper: it must be a root-owned, setuid, non-writable regular executable", name)
+	}
+	if info.Mode()&0111 == 0 {
+		return "", fmt.Errorf("refusing %s helper because it is not executable", name)
+	}
+	return canonical, nil
 }
 
 func idMappedByProcMap(contents []byte, id uint32) (bool, error) {
