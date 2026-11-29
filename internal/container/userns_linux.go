@@ -203,17 +203,20 @@ func verifyCurrentUserNamespaceIdentity(uid, gid uint32) error {
 	if err != nil {
 		return fmt.Errorf("read current uid_map: %w", err)
 	}
+	gidMap, err := os.ReadFile("/proc/self/gid_map")
+	if err != nil {
+		return fmt.Errorf("read current gid_map: %w", err)
+	}
+	return verifyUserNamespaceIdentityMaps(uidMap, gidMap, uid, gid)
+}
+
+func verifyUserNamespaceIdentityMaps(uidMap, gidMap []byte, uid, gid uint32) error {
 	uidMapped, err := idMappedByProcMap(uidMap, uid)
 	if err != nil {
 		return fmt.Errorf("parse current uid_map: %w", err)
 	}
 	if !uidMapped {
 		return fmt.Errorf("container UID %d is not covered by the active user namespace mapping", uid)
-	}
-
-	gidMap, err := os.ReadFile("/proc/self/gid_map")
-	if err != nil {
-		return fmt.Errorf("read current gid_map: %w", err)
 	}
 	gidMapped, err := idMappedByProcMap(gidMap, gid)
 	if err != nil {
