@@ -422,8 +422,13 @@ func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inspect opened policy file: %w", err)
 	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		return nil, fmt.Errorf("policy file changed or is not a regular file")
+	currentInfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("recheck policy file path: %w", err)
+	}
+	if currentInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() ||
+		!os.SameFile(info, openedInfo) || !os.SameFile(currentInfo, openedInfo) {
+		return nil, fmt.Errorf("policy file changed or is not a regular non-symlink file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, container.MaxSeccompPolicyBytes+1))
 	if err != nil {
