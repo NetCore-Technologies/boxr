@@ -447,6 +447,12 @@ func setupRootFS(options Options) error {
 		if err != nil {
 			return fmt.Errorf("prepare bind target %q: %w", mount.Target, err)
 		}
+		if mount.IDMapped {
+			if err := mountIDMappedBind(source, target, mount.ReadOnly); err != nil {
+				return fmt.Errorf("idmap bind mount %s at %s: %w", source, target, err)
+			}
+			continue
+		}
 		if err := syscall.Mount(source, target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 			return fmt.Errorf("bind mount %s at %s: %w", source, target, err)
 		}
