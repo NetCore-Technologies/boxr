@@ -18,6 +18,7 @@ func ApplySecurityOptions(options *Options, values []string) error {
 		return fmt.Errorf("at most %d security options are supported", MaxSecurityOptions)
 	}
 
+	candidate := *options
 	seen := make(map[string]bool, len(values))
 	for index, raw := range values {
 		if raw == "" || len(raw) > 1024 || strings.TrimSpace(raw) != raw ||
@@ -41,13 +42,13 @@ func ApplySecurityOptions(options *Options, values []string) error {
 			if err := validateAppArmorProfileName(value); err != nil {
 				return fmt.Errorf("invalid AppArmor profile: %w", err)
 			}
-			options.AppArmorProfile = value
+			candidate.AppArmorProfile = value
 		case "no-new-privileges":
 			switch value {
 			case "true":
-				options.NoNewPrivileges = true
+				candidate.NoNewPrivileges = true
 			case "false":
-				options.NoNewPrivileges = false
+				candidate.NoNewPrivileges = false
 			default:
 				return fmt.Errorf("no-new-privileges security option must be true or false")
 			}
@@ -55,5 +56,6 @@ func ApplySecurityOptions(options *Options, values []string) error {
 			return fmt.Errorf("security option %q is unsupported; supported options are apparmor=PROFILE and no-new-privileges=true|false", key)
 		}
 	}
+	*options = candidate
 	return nil
 }
