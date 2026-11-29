@@ -24,12 +24,12 @@ It is an early-stage runtime and **not a hardened security boundary or Docker re
 ## Capabilities
 
 - **Namespaces and networking:** PID, UTS, mount, IPC, optional user namespaces with caller and subordinate UID/GID mappings, when host delegation and mapping helpers are available, host or isolated networking, and managed IPv4 Linux bridge networks with veth attachment, per-network IPAM, gateway routes, optional per-network NAT, and TCP/UDP host port publishing with scoped DNAT rules.
-- **Filesystem:** optional chroot rootfs, private mount propagation, read-only rootfs, proc, recursive bind mounts, read-only bind mounts, bounded tmpfs mounts and optional persistent OverlayFS writable layers (`--overlay-dir`).
+- **Filesystem:** optional chroot rootfs, private mount propagation, read-only rootfs, proc, recursive bind mounts, read-only bind mounts, idmapped bind mounts through the container user namespace, bounded tmpfs mounts and optional persistent OverlayFS writable layers (`--overlay-dir`). IDmapped mounts require Linux 5.12 or newer and support from the source filesystem; Boxr fails explicitly rather than changing host ownership.
 - **Security controls:** capability drops, `no_new_privileges`, and an opt-in architecture-guarded seccomp baseline denylist. These are defense-in-depth controls, not a sandbox guarantee.
 - **cgroup v2:** memory max/high/low/min/swap, CPU quota/weight, I/O weight, PID limits and group OOM policy. The blocked helper is attached before workload execution.
 - **Configuration and deployment:** versioned JSON run files, strict multi-service manifests, dependency-aware parallel startup, bounded TCP/HTTP loopback readiness gates, service-specific resource and lifecycle budgets, published TCP/UDP ports, and secret-redacted plans.
 - **Local lifecycle:** persistent records, foreground and detached per-container supervisors, bounded detached restart policies, `ps`, `inspect`, `stats`, `events`, `logs` (tail/follow), `stop` (graceful TERM then KILL), `kill`, `wait`, `rm`, automatic record removal and age-based pruning.
-- **Persistent storage:** named, owner-private volumes with labels, name/label filtering, inspection, listing, safe removal, usage protection, filtered pruning, SHA-256-described gzip-tar export/import, and `--volume NAME:/PATH[:ro|rw]` mounts (requires `--rootfs`). Export archives are atomically published and never overwrite an existing backup. OverlayFS upper/work data can also persist between runs.
+- **Persistent storage:** named, owner-private volumes with labels, name/label filtering, inspection, listing, safe removal, usage protection, filtered pruning, SHA-256-described gzip-tar export/import, and `--volume NAME:/PATH[:ro|rw][:idmap]` mounts (requires `--rootfs`; `:idmap` also requires `--userns`). Export archives are atomically published and never overwrite an existing backup. OverlayFS upper/work data can also persist between runs.
 - **Rootfs workflows:** pack/unpack gzip-tar archives, inspect and verify rootfs, deterministic SHA-256 tree digest and directory diff.
 - **Tooling:** host diagnostics, JSON output (including `boxr features --json`), shell completions, cross-platform CLI builds, CI, vulnerability scanning, CodeQL, release checksums and GitHub Pages.
 
@@ -107,6 +107,9 @@ Named volumes persist independently of containers. Prepare a root filesystem fir
 ```bash
 boxr volume create app-data
 sudo boxr run --rootfs /var/lib/boxr/rootfs/alpine --volume app-data:/var/lib/app --mount-proc --overlay-dir /var/lib/boxr/overlays/app -- /bin/sh
+
+# Map host ownership into the private container user namespace without chown
+sudo boxr run --userns --rootfs /var/lib/boxr/rootfs/alpine --mount /srv/shared:/var/lib/shared:rw:idmap -- /bin/sh
 ```
 
 A container can be named, labelled and given an isolated root filesystem:
