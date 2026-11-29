@@ -100,6 +100,9 @@ func TestLandlockReadOnlyRootFSHelper(t *testing.T) {
 }
 
 func TestLandlockReadOnlyRootFSConfinesWritesAndPaths(t *testing.T) {
+	if os.Getenv("GOCOVERDIR") != "" {
+		t.Skip("Landlock subprocess integration runs separately without Go coverage instrumentation")
+	}
 	if _, err := landlockABIVersion(); err != nil {
 		t.Skipf("Landlock is unavailable on this kernel: %v", err)
 	}
@@ -117,7 +120,7 @@ func TestLandlockReadOnlyRootFSConfinesWritesAndPaths(t *testing.T) {
 	}
 
 	command := exec.Command(os.Args[0], "-test.run=^TestLandlockReadOnlyRootFSHelper$")
-	env := make([]string, 0, len(os.Environ())+4)
+	env := make([]string, 0, len(os.Environ())+3)
 	for _, entry := range os.Environ() {
 		if strings.HasPrefix(entry, "GOCOVERDIR=") ||
 			strings.HasPrefix(entry, "BOXR_LANDLOCK_HELPER=") ||
@@ -128,7 +131,6 @@ func TestLandlockReadOnlyRootFSConfinesWritesAndPaths(t *testing.T) {
 		env = append(env, entry)
 	}
 	command.Env = append(env,
-		"GOCOVERDIR="+filepath.Join(root, "writable", "coverage"),
 		"BOXR_LANDLOCK_HELPER=1",
 		"BOXR_LANDLOCK_ROOT="+root,
 		"BOXR_LANDLOCK_OUTSIDE="+outside,
