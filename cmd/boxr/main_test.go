@@ -4436,3 +4436,15 @@ func TestDeploymentOSStopSignalMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateFlagTakesValueRecognizesUser(t *testing.T) {
+	if !createFlagTakesValue("--user") {
+		t.Fatal("--user must consume its following USER[:GROUP] argument while locating the image")
+	}
+	args := normalizeCreateArguments([]string{"--user", "1000:1000", "alpine:latest", "echo", "hello"})
+	want := []string{"--user", "1000:1000", "--image", "alpine:latest", "--", "echo", "hello"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("normalizeCreateArguments() = %#v, want %#v", args, want)
+	}
+}
+
