@@ -29,6 +29,11 @@ func seccompSyscallNumber(name string) (uint32, bool) {
 	return number, ok
 }
 
+func seccompSyscallSupported(name string) bool {
+	_, ok := seccompSyscallNumber(name)
+	return ok
+}
+
 func seccompArchitectureAndDenylist() (uint32, []uint32) {
 	return 0xc00000b7, []uint32{
 		39, 40, 41, 60, 97, 104, 105, 106, 117, 142,
