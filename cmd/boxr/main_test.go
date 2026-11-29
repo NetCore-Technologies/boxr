@@ -459,9 +459,39 @@ func TestParseBindMount(t *testing.T) {
 	if err != nil || mount.ReadOnly {
 		t.Fatalf("rw default mount = %#v, %v", mount, err)
 	}
-	for _, input := range []string{"", "relative:/data", "/src:relative", "/src:/dst:bad", "/src:/dst:ro:extra"} {
+	for _, input := range []struct {
+		value    string
+		readOnly bool
+		idMapped bool
+	}{
+		{value: "/srv/data:/data:idmap", idMapped: true},
+		{value: "/srv/data:/data:ro:idmap", readOnly: true, idMapped: true},
+		{value: "/srv/data:/data:idmap:ro", readOnly: true, idMapped: true},
+		{value: "/srv/data:/data:rw:idmap", idMapped: true},
+	} {
+		got, parseErr := parseBindMount(input.value)
+		if parseErr != nil || got.ReadOnly != input.readOnly || got.IDMapped != input.idMapped {
+			t.Errorf("parseBindMount(%q) = %+v, %v", input.value, got, parseErr)
+		}
+	}
+	for _, input := range []string{"", "relative:/data", "/src:relative", "/src:/dst:bad", "/src:/dst:ro:rw", "/src:/dst:idmap:idmap", "/src:/dst:ro:extra"} {
 		if _, err := parseBindMount(input); err == nil {
 			t.Errorf("parseBindMount(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
+func TestParseVolumeMountSupportsIDMappedMounts(t *testing.T) {
+	name, mount, err := parseVolumeMount("cache:/var/cache:ro:idmap")
+	if err != nil {
+		t.Fatalf("parseVolumeMount(): %v", err)
+	}
+	if name != "cache" || mount.Target != "/var/cache" || !mount.ReadOnly || !mount.IDMapped {
+		t.Fatalf("parsed volume mount = %q %+v", name, mount)
+	}
+	for _, value := range []string{"cache:/cache:ro:rw", "cache:/cache:idmap:idmap", "cache:/cache:invalid"} {
+		if _, _, err := parseVolumeMount(value); err == nil {
+			t.Errorf("parseVolumeMount(%q) unexpectedly succeeded", value)
 		}
 	}
 }
