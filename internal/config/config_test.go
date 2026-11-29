@@ -318,3 +318,72 @@ func TestJSONSchemaDescribesLSMExecutionLabels(t *testing.T) {
 		}
 	}
 }
+
+
+func TestConfigLoadsSecretNamesWithoutHostSourcePaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets-run.json")
+	data := []byte(`{
+  "version": 1,
+  "command": ["/bin/true"],
+  "options": {
+    "rootfs": "/tmp/rootfs",
+    "secretMounts": [
+      {"name": "db-password"},
+      {"name": "api-token"}
+    ]
+  }
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() rejected secret names: %v", err)
+	}
+	if len(loaded.Options.SecretMounts) != 2 ||
+		loaded.Options.SecretMounts[0].Name != "db-password" ||
+		loaded.Options.SecretMounts[1].Name != "api-token" {
+		t.Fatalf("loaded secret mounts = %#v", loaded.Options.SecretMounts)
+	}
+	encoded, err := json.Marshal(loaded.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "sourcePath") || strings.Contains(string(encoded), "/host/secret") {
+		t.Fatalf("Options unexpectedly contains a host source path: %s", encoded)
+	}
+}
+
+func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	var secrets struct {
+		MaxItems int `json:"maxItems"`
+		Items struct {
+			Required []string `json:"required"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(options.Properties["secretMounts"], &secrets); err != nil {
+		t.Fatal(err)
+	}
+	if secrets.MaxItems != 32 || !reflect.DeepEqual(secrets.Required, []string{"name"}) {
+		t.Fatalf("secret schema = %#v", secrets)
+	}
+	if _, ok := secrets.Items.Properties["name"]; !ok {
+		t.Fatal("secret schema omits name")
+	}
+	if _, ok := secrets.Items.Properties["sourcePath"]; ok {
+		t.Fatal("secret schema must not persist host source paths")
+	}
+}
