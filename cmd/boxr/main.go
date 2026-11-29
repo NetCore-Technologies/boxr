@@ -824,43 +824,51 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			return 2
 		}
 	}
-	secretSourceByName := make(map[string]container.SecretSource, len(secrets))
-	secretSourceOrder := make([]string, 0, len(secrets))
-	for _, entry := range secrets {
-		name, path, ok := strings.Cut(entry, "=")
-		if !ok || name == "" || path == "" {
-			fmt.Fprintf(stderr, "boxr run: invalid --secret %q (expected NAME=ABSOLUTE_PATH)\n", entry)
+	var secretSources []container.SecretSource
+	if internalSecretFDs {
+		if len(secrets) > 0 || len(opts.SecretMounts) == 0 {
+			fmt.Fprintln(stderr, "boxr run: inherited secret descriptors cannot be combined with --secret and require configured secret names")
 			return 2
 		}
-		if _, exists := secretSourceByName[name]; exists {
-			fmt.Fprintf(stderr, "boxr run: secret %q was specified more than once\n", name)
+	} else {
+		secretSourceByName := make(map[string]container.SecretSource, len(secrets))
+		secretSourceOrder := make([]string, 0, len(secrets))
+		for _, entry := range secrets {
+			name, path, ok := strings.Cut(entry, "=")
+			if !ok || name == "" || path == "" {
+				fmt.Fprintf(stderr, "boxr run: invalid --secret %q (expected NAME=ABSOLUTE_PATH)\n", entry)
+				return 2
+			}
+			if _, exists := secretSourceByName[name]; exists {
+				fmt.Fprintf(stderr, "boxr run: secret %q was specified more than once\n", name)
+				return 2
+			}
+			secretSourceByName[name] = container.SecretSource{Name: name, Path: path}
+			secretSourceOrder = append(secretSourceOrder, name)
+		}
+		configuredSecretNames := make(map[string]struct{}, len(opts.SecretMounts))
+		for _, mount := range opts.SecretMounts {
+			configuredSecretNames[mount.Name] = struct{}{}
+		}
+		for _, name := range secretSourceOrder {
+			if _, exists := configuredSecretNames[name]; !exists {
+				opts.SecretMounts = append(opts.SecretMounts, container.SecretMount{Name: name})
+				configuredSecretNames[name] = struct{}{}
+			}
+		}
+		secretSources = make([]container.SecretSource, 0, len(opts.SecretMounts))
+		for _, mount := range opts.SecretMounts {
+			source, exists := secretSourceByName[mount.Name]
+			if !exists {
+				fmt.Fprintf(stderr, "boxr run: secret %q requires a matching --secret NAME=ABSOLUTE_PATH source\n", mount.Name)
+				return 2
+			}
+			secretSources = append(secretSources, source)
+		}
+		if len(secretSourceByName) != len(secretSources) {
+			fmt.Fprintln(stderr, "boxr run: secret source list does not match configured secret names")
 			return 2
 		}
-		secretSourceByName[name] = container.SecretSource{Name: name, Path: path}
-		secretSourceOrder = append(secretSourceOrder, name)
-	}
-	configuredSecretNames := make(map[string]struct{}, len(opts.SecretMounts))
-	for _, mount := range opts.SecretMounts {
-		configuredSecretNames[mount.Name] = struct{}{}
-	}
-	for _, name := range secretSourceOrder {
-		if _, exists := configuredSecretNames[name]; !exists {
-			opts.SecretMounts = append(opts.SecretMounts, container.SecretMount{Name: name})
-			configuredSecretNames[name] = struct{}{}
-		}
-	}
-	secretSources := make([]container.SecretSource, 0, len(opts.SecretMounts))
-	for _, mount := range opts.SecretMounts {
-		source, exists := secretSourceByName[mount.Name]
-		if !exists {
-			fmt.Fprintf(stderr, "boxr run: secret %q requires a matching --secret NAME=ABSOLUTE_PATH source\n", mount.Name)
-			return 2
-		}
-		secretSources = append(secretSources, source)
-	}
-	if len(secretSourceByName) != len(secretSources) {
-		fmt.Fprintln(stderr, "boxr run: secret source list does not match configured secret names")
-		return 2
 	}
 	fileEnv := make([]string, 0)
 	for _, path := range envFiles {
