@@ -58,6 +58,7 @@ jobs:
         run: |
           go test ./internal/rootfs -fuzz=FuzzCleanArchiveName -fuzztime=5s
           go test ./internal/image -fuzz=FuzzCleanDockerArchivePath -fuzztime=5s
+          go test ./internal/container -fuzz=FuzzParseSubIDRanges -fuzztime=5s
 
   cross-build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
