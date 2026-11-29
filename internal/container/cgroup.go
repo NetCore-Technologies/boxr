@@ -17,11 +17,22 @@ const cgroup2SuperMagic = 0x63677270
 const cgroupPeriodMicros = int64(100000)
 
 func applyCgroup(pid int, options Options) (func() error, error) {
+	if !hasCgroupConfiguration(options) {
+		return nil, nil
+	}
 	root, err := resolveCgroupRoot(os.Getenv("BOXR_CGROUP_ROOT"))
 	if err != nil {
 		return nil, err
 	}
 	return configureCgroupOptionsAt(root, pid, options)
+}
+
+func hasCgroupConfiguration(options Options) bool {
+	return options.MemoryLimitBytes != 0 || options.MemoryHighBytes != 0 ||
+		options.MemoryLowBytes != 0 || options.MemoryMinBytes != 0 ||
+		options.MemorySwapMaxBytes != 0 || options.MemorySwapMaxSet ||
+		options.CPUs != 0 || options.CPUWeight != 0 || options.IOWeight != 0 ||
+		options.PidsLimit != 0 || options.MemoryOOMGroup || options.CgroupEnabled
 }
 
 // resolveCgroupRoot accepts only an absolute directory on a cgroup v2
@@ -82,7 +93,7 @@ func configureCgroupOptionsAt(root string, pid int, options Options) (func() err
 	if cpus < 0 || math.IsNaN(cpus) || math.IsInf(cpus, 0) {
 		return nil, fmt.Errorf("CPU limit must be a finite positive number")
 	}
-	if memoryLimitBytes == 0 && options.MemoryHighBytes == 0 && options.MemoryLowBytes == 0 && options.MemoryMinBytes == 0 && options.MemorySwapMaxBytes == 0 && cpus == 0 && options.CPUWeight == 0 && options.IOWeight == 0 && options.PidsLimit == 0 && !options.MemoryOOMGroup && !options.MemorySwapMaxSet && !options.CgroupEnabled {
+	if !hasCgroupConfiguration(options) {
 		return nil, nil
 	}
 	if root == "" {
