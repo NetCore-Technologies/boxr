@@ -59,7 +59,13 @@ type dockerCreateRequest struct {
 	HostConfig   dockerHostConfig           `json:"HostConfig"`
 }
 
+type dockerSecretReference struct {
+	Name   string `json:"Name"`
+	Source string `json:"Source"`
+}
+
 type dockerHostConfig struct {
+	Secrets           []dockerSecretReference        `json:"Secrets"`
 	Memory            int64                          `json:"Memory"`
 	MemoryReservation int64                          `json:"MemoryReservation"`
 	MemorySwap        int64                          `json:"MemorySwap"`
@@ -80,6 +86,32 @@ type dockerHostConfig struct {
 	Mounts            []json.RawMessage              `json:"Mounts"`
 	ShmSize           int64                          `json:"ShmSize"`
 	PublishAllPorts   bool                           `json:"PublishAllPorts"`
+}
+
+func dockerSecretReferences(references []dockerSecretReference) ([]container.SecretMount, []container.SecretSource, error) {
+	if len(references) > container.MaxSecretMounts {
+		return nil, nil, fmt.Errorf("HostConfig.Secrets supports at most %d entries", container.MaxSecretMounts)
+	}
+	mounts := make([]container.SecretMount, 0, len(references))
+	sources := make([]container.SecretSource, 0, len(references))
+	seen := make(map[string]struct{}, len(references))
+	for index, reference := range references {
+		if err := container.ValidateSecretName(reference.Name); err != nil {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets[%d].Name: %w", index, err)
+		}
+		if _, exists := seen[reference.Name]; exists {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets contains duplicate name %q", reference.Name)
+		}
+		seen[reference.Name] = struct{}{}
+		if reference.Source == "" || strings.TrimSpace(reference.Source) != reference.Source ||
+			!filepath.IsAbs(reference.Source) || filepath.Clean(reference.Source) != reference.Source ||
+			strings.ContainsAny(reference.Source, "\x00\r\n\t") {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets[%d].Source must be a clean absolute host file path", index)
+		}
+		mounts = append(mounts, container.SecretMount{Name: reference.Name})
+		sources = append(sources, container.SecretSource{Name: reference.Name, Path: reference.Source})
+	}
+	return mounts, sources, nil
 }
 
 type dockerMountBindOptions struct {
@@ -744,6 +776,10 @@ func createContainerRecord(name string, input dockerCreateRequest) (result state
 	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 || len(validationOptions.TmpfsMounts) > 0 {
 		validationOptions.RootFS = "/boxr-engine-api-create-validation"
 	}
+	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 ||
+		len(validationOptions.TmpfsMounts) > 0 || len(validationOptions.SecretMounts) > 0 {
+		validationOptions.RootFS = "/boxr-engine-api-create-validation"
+	}
 	if err := validationOptions.Validate(); err != nil {
 		return empty, fmt.Errorf("invalid Docker HostConfig: %w", err)
 	}
@@ -977,7 +1013,12 @@ func copyUpDockerVolumes(mounts []container.BindMount, rootPath string) error {
 }
 
 func dockerOptions(host dockerHostConfig) (container.Options, error) {
+	secretMounts, _, err := dockerSecretReferences(host.Secrets)
+	if err != nil {
+		return container.Options{}, err
+	}
 	options := container.Options{
+		SecretMounts:      secretMounts,
 		NetworkMode:       "none",
 		CgroupEnabled:     true,
 		MemoryLimitBytes:  host.Memory,
