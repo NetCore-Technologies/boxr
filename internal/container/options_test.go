@@ -570,7 +570,6 @@ func TestOptionsValidateLSMExecutionLabels(t *testing.T) {
 	}
 }
 
-
 func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
 	valid := Options{
 		RootFS:       "/tmp/rootfs",
@@ -586,14 +585,14 @@ func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
 		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "same"}, {Name: "same"}}},
 		{RootFS: "/tmp/rootfs", SecretMounts: make([]SecretMount, MaxSecretMounts+1)},
 		{
-			RootFS: "/tmp/rootfs",
+			RootFS:       "/tmp/rootfs",
 			SecretMounts: []SecretMount{{Name: "token"}},
-			BindMounts: []BindMount{{Source: "/tmp/source", Target: "/run"}},
+			BindMounts:   []BindMount{{Source: "/tmp/source", Target: "/run"}},
 		},
 		{
-			RootFS: "/tmp/rootfs",
+			RootFS:       "/tmp/rootfs",
 			SecretMounts: []SecretMount{{Name: "token"}},
-			TmpfsMounts: []TmpfsMount{{Target: "/run/secrets/override"}},
+			TmpfsMounts:  []TmpfsMount{{Target: "/run/secrets/override"}},
 		},
 	}
 	for index, options := range invalid {
