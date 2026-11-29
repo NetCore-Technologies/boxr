@@ -452,7 +452,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	var configEntrypoint *[]string
 	var configClearImageCommand bool
 	var configEnv []string
-	var env, envFiles, capDrop, mounts, tmpfs, labels, volumes, publish envList
+	var env, envFiles, capDrop, mounts, tmpfs, labels, volumes, publish, secrets envList
 	var dryRun bool
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "--config=") {
@@ -565,6 +565,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.Var(&capDrop, "cap-drop", "drop a Linux capability by name or ALL (repeatable)")
 	flags.Var(&env, "env", "environment assignment (repeatable, KEY=VALUE)")
 	flags.Var(&envFiles, "env-file", "load KEY=VALUE entries from a file (repeatable)")
+	flags.Var(&secrets, "secret", "mount a private secret file at /run/secrets/NAME (repeatable NAME=ABSOLUTE_PATH)")
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -795,6 +796,44 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			return 2
 		}
 	}
+	secretSourceByName := make(map[string]container.SecretSource, len(secrets))
+	secretSourceOrder := make([]string, 0, len(secrets))
+	for _, entry := range secrets {
+		name, path, ok := strings.Cut(entry, "=")
+		if !ok || name == "" || path == "" {
+			fmt.Fprintf(stderr, "boxr run: invalid --secret %q (expected NAME=ABSOLUTE_PATH)\n", entry)
+			return 2
+		}
+		if _, exists := secretSourceByName[name]; exists {
+			fmt.Fprintf(stderr, "boxr run: secret %q was specified more than once\n", name)
+			return 2
+		}
+		secretSourceByName[name] = container.SecretSource{Name: name, Path: path}
+		secretSourceOrder = append(secretSourceOrder, name)
+	}
+	configuredSecretNames := make(map[string]struct{}, len(opts.SecretMounts))
+	for _, mount := range opts.SecretMounts {
+		configuredSecretNames[mount.Name] = struct{}{}
+	}
+	for _, name := range secretSourceOrder {
+		if _, exists := configuredSecretNames[name]; !exists {
+			opts.SecretMounts = append(opts.SecretMounts, container.SecretMount{Name: name})
+			configuredSecretNames[name] = struct{}{}
+		}
+	}
+	secretSources := make([]container.SecretSource, 0, len(opts.SecretMounts))
+	for _, mount := range opts.SecretMounts {
+		source, exists := secretSourceByName[mount.Name]
+		if !exists {
+			fmt.Fprintf(stderr, "boxr run: secret %q requires a matching --secret NAME=ABSOLUTE_PATH source\n", mount.Name)
+			return 2
+		}
+		secretSources = append(secretSources, source)
+	}
+	if len(secretSourceByName) != len(secretSources) {
+		fmt.Fprintln(stderr, "boxr run: secret source list does not match configured secret names")
+		return 2
+	}
 	fileEnv := make([]string, 0)
 	for _, path := range envFiles {
 		entries, err := readEnvFile(path)
@@ -851,6 +890,10 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	}
 	if opts.RestartPolicy != "" && opts.RestartPolicy != "no" && opts.AutoRemove {
 		fmt.Fprintln(stderr, "boxr run: restart policies cannot be combined with --rm")
+		return 2
+	}
+	if createOnly && len(opts.SecretMounts) > 0 {
+		fmt.Fprintln(stderr, "boxr create: descriptor-backed secrets are supplied at run time; use boxr run --secret")
 		return 2
 	}
 	if createOnly {
@@ -942,7 +985,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		var cleanupTTY func()
 		var healthCancel context.CancelFunc
 		var healthDone <-chan struct{}
-		runErr = container.RunWithHooks(commandArgs[0], commandArgs[1:], opts, container.Hooks{
+		runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, container.Hooks{
 			Stdin: stdinReader,
 			OnTTYReady: func(resize func(rows, columns uint16) error) error {
 				cleanupTTY, err = openEngineContainerTTYResizeBridge(record.ID, resize)
@@ -1124,6 +1167,8 @@ type runPlan struct {
 	Landlock               bool                    `json:"landlock"`
 	AppArmorProfile        string                  `json:"appArmorProfile,omitempty"`
 	SELinuxLabel           string                  `json:"selinuxLabel,omitempty"`
+	SecretCount            int                     `json:"secretCount,omitempty"`
+	SecretNames            []string                `json:"secretNames,omitempty"`
 	NetworkMode            string                  `json:"networkMode"`
 	NetworkName            string                  `json:"networkName,omitempty"`
 	PublishedPorts         []container.PortMapping `json:"publishedPorts,omitempty"`
@@ -1190,6 +1235,15 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 	plan := runPlan{
 		Mode: "dry-run", Command: command[0], ArgumentCount: len(command) - 1,
 		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "", Landlock: opts.Landlock, AppArmorProfile: opts.AppArmorProfile, SELinuxLabel: opts.SELinuxLabel,
+		SecretCount: len(opts.SecretMounts),
+		SecretNames: func() []string {
+			names := make([]string, 0, len(opts.SecretMounts))
+			for _, secret := range opts.SecretMounts {
+				names = append(names, secret.Name)
+			}
+			sort.Strings(names)
+			return names
+		}(),
 		NetworkMode: func() string {
 			if opts.NetworkMode == "" {
 				return "host"
