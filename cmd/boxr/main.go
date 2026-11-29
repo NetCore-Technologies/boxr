@@ -4575,7 +4575,7 @@ func deploymentServiceStartTimeout(service deploy.Service, fallback time.Duratio
 func deploymentSecretArgs(sources []container.SecretSource) ([]string, error) {
 	args := make([]string, 0, len(sources)*2)
 	for index, source := range sources {
-		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: source.Name}}}).Validate(); err != nil {
+		if err := container.ValidateSecretName(source.Name); err != nil {
 			return nil, fmt.Errorf("secret source %d has an invalid name: %w", index+1, err)
 		}
 		if source.Path == "" || strings.TrimSpace(source.Path) != source.Path ||
