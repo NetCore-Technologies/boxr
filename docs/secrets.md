@@ -1,0 +1,46 @@
+# Runtime secret files
+
+Boxr supports file-based secrets for Linux workloads that use a root filesystem. A secret is supplied by the operator at run time and made available inside the workload at /run/secrets/NAME.
+
+## CLI
+
+Create a private source file on the host and restrict its permissions:
+
+```sh
+install -m 0600 /dev/null /secure/db-password
+# Write the secret using your approved secret-management workflow.
+```
+
+Run the workload with a file-backed secret:
+
+```sh
+boxr run \
+  --rootfs /srv/boxr/rootfs/my-service \
+  --user service \
+  --secret db-password=/secure/db-password \
+  -- /usr/local/bin/service
+```
+
+The workload reads /run/secrets/db-password. Secret values are not added to the workload environment. The name may contain letters, digits, dots, underscores and hyphens, and must start with a letter or digit.
+
+Repeat --secret NAME=ABSOLUTE_PATH for additional files. The current limits are 32 secret files, 1 MiB per file, and 4 MiB total. Source files must be regular, non-symlink files with no group or other permission bits; use mode 0600 or stricter. Boxr validates those conditions before creating the container state record and snapshots the file again immediately before execution.
+
+## Runtime handling
+
+The parent process opens each source without following symlinks, verifies that the opened file is the same regular file that was inspected, and copies its bounded contents into a Linux memfd. Boxr applies the kernel's write, shrink, grow and seal seals before passing the descriptor to the namespace helper through an inherited file descriptor. Secret bytes are not placed in the helper's command-line arguments or environment.
+
+The helper verifies the seals, reads the bounded contents, and writes them into a private tmpfs mounted at /run/secrets. Each file is owned by the configured container user (root when no --user is supplied) and has mode 0400. The directory is mode 0711, so a process can traverse to a known filename but cannot list the directory. After the files are written, Boxr remounts the secret tmpfs read-only and non-executable before starting the workload. The helper does not pass the secret descriptors to the workload process.
+
+Host source paths and secret values are not stored in Options, container records, the run configuration, inspect output or dry-run output. A dry-run reports only the number and names of configured secrets. Secret names may be stored in a versioned run configuration; host file paths and values are supplied at execution time.
+
+## Lifecycle and limitations
+
+- Secret injection requires --rootfs or an image that Boxr unpacks to a rootfs.
+- boxr create does not retain open descriptors or secret source paths. It rejects descriptor-backed secrets; supply them when starting with boxr run.
+- Re-supply the source files on each restart. Boxr does not persist their paths or values for automatic restart.
+- The files are readable only by the configured workload UID/GID and root within the container. Select the workload user deliberately.
+- Secret values pass through process memory and tmpfs. The implementation zeroes the temporary Go byte slices after use, but garbage-collected memory, kernel shmem, swap and crash dumps are not a hardware-backed secret vault or a guaranteed secure-erasure boundary. Protect host swap, crash dumps and source files according to your operating environment.
+- This first implementation is the native CLI/run path. Docker Engine API HostConfig.Secrets and Compose top-level secret definitions are not yet implemented; unsupported API fields are not silently translated.
+- Boxr remains an early-stage runtime, not a hardened multi-tenant security boundary. Do not use it as the sole control for hostile workloads.
+
+For unattended deployments, provision the source file from a dedicated secret manager with restrictive ownership and permissions, and ensure the host-side file is removed or rotated by your secret-management workflow.
