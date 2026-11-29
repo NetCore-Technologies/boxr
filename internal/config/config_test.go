@@ -259,7 +259,7 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 		t.Fatal("schema does not describe Landlock")
 	}
 	var bindMounts struct {
-		Items    struct {
+		Items struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		} `json:"items"`
 	}
@@ -368,7 +368,7 @@ func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
 	}
 	var secrets struct {
 		MaxItems int `json:"maxItems"`
-		Items struct {
+		Items    struct {
 			Required   []string                   `json:"required"`
 			Properties map[string]json.RawMessage `json:"properties"`
 		} `json:"items"`
