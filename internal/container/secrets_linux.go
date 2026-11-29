@@ -26,6 +26,20 @@ type secretPayload struct {
 	Data []byte
 }
 
+// ValidateSecretSources checks that every configured secret can be snapshotted
+// into a sealed memfd. It is used by --dry-run to validate the host-side inputs
+// without starting a namespace or exposing any source bytes.
+func ValidateSecretSources(mounts []SecretMount, sources []SecretSource) error {
+	files, err := openSecretSources(mounts, sources)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		_ = file.Close()
+	}
+	return nil
+}
+
 // openSecretSources snapshots host files into sealed memfds. The source paths
 // remain in the parent process only; only the sealed descriptors cross exec.
 func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File, error) {
@@ -90,7 +104,7 @@ func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File
 		opened, statErr := sourceFile.Stat()
 		current, pathErr := os.Lstat(source.Path)
 		if statErr != nil || pathErr != nil || !opened.Mode().IsRegular() ||
-			!os.SameFile(before, opened) || !os.SameFile(current, opened) {
+			opened.Mode().Perm()&0077 != 0 || !os.SameFile(before, opened) || !os.SameFile(current, opened) {
 			_ = sourceFile.Close()
 			closeFiles()
 			return nil, fmt.Errorf("secret %q source changed or is not a regular non-symlink file", source.Name)
