@@ -1570,6 +1570,10 @@ func (s *Server) handleContainerDelete(writer http.ResponseWriter, request *http
 			writeError(writer, http.StatusInternalServerError, fmt.Errorf("verify forced container removal: %w", verifyErr))
 			return
 		}
+		if err := s.closeContainerSecretDescriptors(record.ID); err != nil {
+			writeError(writer, http.StatusInternalServerError, fmt.Errorf("close removed container secret descriptors: %w", err))
+			return
+		}
 		if removeVolumes {
 			if err := removeAnonymousVolumesForContainer(record); err != nil {
 				writeError(writer, http.StatusInternalServerError, fmt.Errorf("remove unused anonymous container volumes: %w", err))
@@ -1586,6 +1590,10 @@ func (s *Server) handleContainerDelete(writer http.ResponseWriter, request *http
 	}
 	if err != nil {
 		writeError(writer, http.StatusConflict, err)
+		return
+	}
+	if err := s.closeContainerSecretDescriptors(record.ID); err != nil {
+		writeError(writer, http.StatusInternalServerError, fmt.Errorf("close removed container secret descriptors: %w", err))
 		return
 	}
 	if removeVolumes {
@@ -1795,6 +1803,16 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		volumeNames[item.Path] = item.Name
 	}
 	mounts := make([]map[string]any, 0, len(record.Options.BindMounts)+len(record.Options.TmpfsMounts))
+	for _, secret := range record.Options.SecretMounts {
+		mounts = append(mounts, map[string]any{
+			"Type": "secret",
+			"Name": secret.Name,
+			"Source": "",
+			"Destination": filepath.Join("/run/secrets", secret.Name),
+			"Mode": "0400",
+			"RW": false,
+		})
+	}
 	for _, mount := range record.Options.BindMounts {
 		mountType := "bind"
 		mountInfo := map[string]any{
@@ -1845,7 +1863,12 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		"Healthcheck":  record.Options.Healthcheck,
 		"OpenStdin":    record.Options.OpenStdin, "StdinOnce": record.Options.StdinOnce, "Tty": record.Options.TTY,
 	}
+	secretMetadata := make([]map[string]string, 0, len(record.Options.SecretMounts))
+	for _, secret := range record.Options.SecretMounts {
+		secretMetadata = append(secretMetadata, map[string]string{"Name": secret.Name})
+	}
 	hostConfig := map[string]any{
+		"Secrets":           secretMetadata,
 		"NetworkMode":       dockerNetworkMode(record.Options),
 		"Memory":            record.Options.MemoryLimitBytes,
 		"MemoryReservation": record.Options.MemoryLowBytes,
