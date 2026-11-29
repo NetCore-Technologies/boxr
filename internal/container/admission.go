@@ -20,8 +20,7 @@ const MaxAdmissionConditions = 64
 var admissionNamePattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 var admissionDigestPattern = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 
-// AdmissionPolicy is a host-side, versioned pre-exec policy. It is loaded by
-// the Boxr CLI before container state is created or a workload is launched.
+// AdmissionPolicy is a host-side, versioned pre-exec policy.
 type AdmissionPolicy struct {
 	digest        string
 	Version       int             `json:"version"`
@@ -29,38 +28,37 @@ type AdmissionPolicy struct {
 	Rules         []AdmissionRule `json:"rules"`
 }
 
-// AdmissionRule uses conjunctive conditions: every non-empty condition must
-// match. Values inside a condition list are alternatives. A matching deny rule
-// always takes precedence over every matching allow rule.
+// AdmissionRule uses conjunctive conditions. Values inside each selector list
+// are alternatives. A matching deny rule always takes precedence over allows.
 type AdmissionRule struct {
-	Name                       string   `json:"name"`
-	Action                     string   `json:"action"`
-	ImageReferences            []string `json:"imageReferences,omitempty"`
-	ImageDigests               []string `json:"imageDigests,omitempty"`
-	Users                      []string `json:"users,omitempty"`
-	NetworkModes               []string `json:"networkModes,omitempty"`
+	Name                        string   `json:"name"`
+	Action                      string   `json:"action"`
+	ImageReferences             []string `json:"imageReferences,omitempty"`
+	ImageDigests                []string `json:"imageDigests,omitempty"`
+	Users                       []string `json:"users,omitempty"`
+	NetworkModes                []string `json:"networkModes,omitempty"`
 	SecurityProfiles            []string `json:"securityProfiles,omitempty"`
-	AllowedMountTargets        []string `json:"allowedMountTargets,omitempty"`
+	AllowedMountTargets         []string `json:"allowedMountTargets,omitempty"`
 	RequiredCapabilitiesDropped []string `json:"requiredCapabilitiesDropped,omitempty"`
-	RequireUserNamespace       bool     `json:"requireUserNamespace,omitempty"`
-	RequireNoNewPrivileges     bool     `json:"requireNoNewPrivileges,omitempty"`
-	RequireReadOnlyRootFS      bool     `json:"requireReadOnlyRootfs,omitempty"`
-	RequireLandlock            bool     `json:"requireLandlock,omitempty"`
-	RequireSeccompProfile      string   `json:"requireSeccompProfile,omitempty"`
-	RequireAppArmorProfile     string   `json:"requireAppArmorProfile,omitempty"`
-	RequireSELinuxLabel        bool     `json:"requireSELinuxLabel,omitempty"`
-	MaxPublishedPorts          *int     `json:"maxPublishedPorts,omitempty"`
+	RequireUserNamespace        bool     `json:"requireUserNamespace,omitempty"`
+	RequireNoNewPrivileges      bool     `json:"requireNoNewPrivileges,omitempty"`
+	RequireReadOnlyRootFS       bool     `json:"requireReadOnlyRootfs,omitempty"`
+	RequireLandlock             bool     `json:"requireLandlock,omitempty"`
+	RequireSeccompProfile       string   `json:"requireSeccompProfile,omitempty"`
+	RequireAppArmorProfile      string   `json:"requireAppArmorProfile,omitempty"`
+	RequireSELinuxLabel         bool     `json:"requireSELinuxLabel,omitempty"`
+	MaxPublishedPorts           *int     `json:"maxPublishedPorts,omitempty"`
 }
 
-// AdmissionRequest binds image identity and runtime options to one pre-exec
-// decision. It deliberately contains no secret source path or secret bytes.
+// AdmissionRequest binds immutable image identity and runtime options to a
+// single admission decision. It never contains secret bytes or source paths.
 type AdmissionRequest struct {
 	ImageReference string
 	ImageDigest    string
 	Options        Options
 }
 
-// AdmissionDecision is safe to print in diagnostics and dry-run output.
+// AdmissionDecision is safe to expose in diagnostics and dry-run output.
 type AdmissionDecision struct {
 	Allowed        bool   `json:"allowed"`
 	PolicyVersion  int    `json:"policyVersion"`
@@ -72,7 +70,7 @@ type AdmissionDecision struct {
 
 func LoadAdmissionPolicy(path string) (AdmissionPolicy, string, error) {
 	var policy AdmissionPolicy
-	if path == "" || strings.TrimSpace(path) != path || strings.ContainsRune(path, '\x00') ||
+	if path == "" || strings.TrimSpace(path) != path || admissionHasControl(path) ||
 		!filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return policy, "", fmt.Errorf("admission policy path must be a clean absolute path")
 	}
@@ -131,11 +129,10 @@ func LoadAdmissionPolicy(path string) (AdmissionPolicy, string, error) {
 	if err := policy.Validate(); err != nil {
 		return policy, "", err
 	}
-	digest := "sha256:" + fmt.Sprintf("%x", sha256.Sum256(data))
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	policy.digest = digest
 	return policy, digest, nil
 }
-
 
 func (policy AdmissionPolicy) Validate() error {
 	if policy.Version != 1 {
@@ -163,7 +160,7 @@ func (policy AdmissionPolicy) Validate() error {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
 		}
 		for _, reference := range rule.ImageReferences {
-			if strings.ContainsAny(reference, "\x00\r\n\t ") || len(reference) > 255 {
+			if admissionHasControlOrSpace(reference) || len(reference) > 255 {
 				return fmt.Errorf("admission rule %q has an invalid image reference", rule.Name)
 			}
 		}
@@ -179,17 +176,12 @@ func (policy AdmissionPolicy) Validate() error {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
 		}
 		for _, user := range rule.Users {
-			if strings.ContainsAny(user, "\x00\r\n\t ") {
+			if admissionHasControlOrSpace(user) {
 				return fmt.Errorf("admission rule %q has an invalid user selector", rule.Name)
 			}
 		}
 		if err := validateAdmissionStringList("networkModes", rule.NetworkModes, 64); err != nil {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
-		}
-		for _, mode := range rule.NetworkModes {
-			if !slices.Contains([]string{"host", "none", "bridge"}, mode) {
-				return fmt.Errorf("admission rule %q uses unsupported network mode %q", rule.Name, mode)
-			}
 		}
 		if err := validateAdmissionStringList("securityProfiles", rule.SecurityProfiles, 64); err != nil {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
@@ -204,7 +196,7 @@ func (policy AdmissionPolicy) Validate() error {
 		}
 		for _, target := range rule.AllowedMountTargets {
 			if !filepath.IsAbs(target) || filepath.Clean(target) != target || hasDotDot(target) ||
-				strings.ContainsAny(target, "\x00\r\n\t ") {
+				admissionHasControl(target) {
 				return fmt.Errorf("admission rule %q has an invalid allowed mount target", rule.Name)
 			}
 		}
@@ -248,8 +240,24 @@ func validateAdmissionStringList(name string, values []string, maxLength int) er
 	return nil
 }
 
-// EvaluateAdmission returns a deterministic decision. An explicit matching
-// deny always wins. Under defaultAction=deny, a matching allow rule is required.
+func admissionHasControl(value string) bool {
+	for _, character := range value {
+		if character == 0 || character < 32 || character == 127 {
+			return true
+		}
+	}
+	return false
+}
+
+func admissionHasControlOrSpace(value string) bool {
+	if admissionHasControl(value) {
+		return true
+	}
+	return strings.ContainsRune(value, ' ')
+}
+
+// Evaluate returns a deterministic decision. Any matching deny wins. When
+// defaultAction is deny, at least one matching allow rule is required.
 func (policy AdmissionPolicy) Evaluate(request AdmissionRequest) AdmissionDecision {
 	decision := AdmissionDecision{
 		Allowed:        policy.DefaultAction == "allow",
@@ -325,12 +333,12 @@ func admissionRuleMatches(rule AdmissionRule, request AdmissionRequest) bool {
 		return false
 	}
 	for _, capability := range rule.RequiredCapabilitiesDropped {
-		dropped := false
 		requiredNumber, requiredOK := capabilityNumber(capability)
+		dropped := false
 		for _, candidate := range options.DropCapabilities {
 			candidateNumber, candidateOK := capabilityNumber(candidate)
 			if strings.EqualFold(candidate, "ALL") ||
-				requiredOK && candidateOK && requiredNumber == candidateNumber {
+				(requiredOK && candidateOK && requiredNumber == candidateNumber) {
 				dropped = true
 				break
 			}
@@ -363,9 +371,8 @@ func admissionRuleMatches(rule AdmissionRule, request AdmissionRequest) bool {
 	return true
 }
 
-// rejectDuplicateAdmissionJSONKeys catches ambiguous JSON documents before
-// decoding into structs. encoding/json's standard decoder otherwise accepts
-// duplicate object keys and silently keeps the last value.
+// rejectDuplicateAdmissionJSONKeys rejects duplicate object keys because the
+// standard encoding/json decoder otherwise keeps only the final occurrence.
 func rejectDuplicateAdmissionJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
