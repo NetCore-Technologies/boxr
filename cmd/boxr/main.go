@@ -130,6 +130,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "admission":
+		return runAdmissionCommand(args[1:], stdout, stderr)
 	case "support-bundle":
 		return runSupportBundle(args[1:], stdout, stderr)
 	case "rootfs":
@@ -367,7 +369,7 @@ func createFlagTakesValue(name string) bool {
 		"--hostname", "--memory", "--memory-high", "--memory-low", "--memory-min", "--memory-swap",
 		"--cpus", "--cpu-weight", "--io-weight", "--pids-limit", "--workdir", "--rootfs",
 		"--overlay-dir", "--mount", "--volume", "--tmpfs", "--network", "--network-name",
-		"--publish", "--seccomp-profile", "--seccomp-policy-file", "--security-profile", "--resource-profile", "--cap-drop",
+		"--publish", "--seccomp-profile", "--seccomp-policy-file", "--security-profile", "--admission-policy", "--resource-profile", "--cap-drop",
 		"--env", "--env-file", "--label":
 		return true
 	default:
@@ -397,6 +399,63 @@ func resolveImageCommand(imageEntrypoint, imageCommand []string, entrypointOverr
 	command = append(command, entrypoint...)
 	command = append(command, arguments...)
 	return command
+}
+
+func evaluateContainerAdmission(options container.Options, imageReference string) (*container.AdmissionDecision, error) {
+	policyPath := options.AdmissionPolicyPath
+	if policyPath == "" {
+		policyPath = os.Getenv("BOXR_ADMISSION_POLICY")
+	}
+	if policyPath == "" {
+		return nil, nil
+	}
+	policy, _, err := container.LoadAdmissionPolicy(policyPath)
+	if err != nil {
+		return nil, fmt.Errorf("load admission policy: %w", err)
+	}
+	if imageReference == "" && options.Labels != nil {
+		imageReference = options.Labels["io.boxr.image"]
+	}
+	imageDigest := ""
+	if imageReference != "" {
+		image, err := imageStore.Inspect(imageReference)
+		if err != nil {
+			return nil, fmt.Errorf("resolve image identity for admission: %w", err)
+		}
+		imageDigest = image.Digest
+	}
+	decision := policy.Evaluate(container.AdmissionRequest{
+		ImageReference: imageReference,
+		ImageDigest:    imageDigest,
+		Options:        options,
+	})
+	if !decision.Allowed {
+		detail := decision.Reason
+		if decision.MatchedRule != "" {
+			detail += " (" + decision.MatchedRule + ")"
+		}
+		return &decision, fmt.Errorf("admission denied: %s", detail)
+	}
+	return &decision, nil
+}
+
+func runAdmissionCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "validate" {
+		fmt.Fprintln(stderr, "Usage: boxr admission validate POLICY.json")
+		return 2
+	}
+	policy, digest, err := container.LoadAdmissionPolicy(args[1])
+	if err != nil {
+		fmt.Fprintf(stderr, "boxr admission: %v\n", err)
+		return 1
+	}
+	return writeJSON(stdout, map[string]any{
+		"valid":         true,
+		"version":       policy.Version,
+		"defaultAction": policy.DefaultAction,
+		"rules":         len(policy.Rules),
+		"digest":        digest,
+	}, stderr, "boxr admission validate")
 }
 
 func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
@@ -563,6 +622,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "syscall filter profile: baseline or custom")
 	flags.StringVar(&seccompPolicyFile, "seccomp-policy-file", "", "load a strict versioned JSON seccomp policy and select custom profile")
 	flags.StringVar(&opts.SecurityProfile, "security-profile", opts.SecurityProfile, "mandatory security preset: default, baseline, restricted, or untrusted")
+	flags.StringVar(&opts.AdmissionPolicyPath, "admission-policy", opts.AdmissionPolicyPath, "apply a strict host pre-exec admission policy JSON file")
 	flags.StringVar(&opts.AppArmorProfile, "apparmor-profile", opts.AppArmorProfile, "transition the workload into an already-loaded AppArmor profile at exec")
 	flags.StringVar(&opts.SELinuxLabel, "selinux-label", opts.SELinuxLabel, "set the workload SELinux execution context (USER:ROLE:TYPE:LEVEL)")
 	flags.StringVar(&opts.ResourceProfile, "resource-profile", opts.ResourceProfile, "resource defaults: default, micro, small, medium, or large")
@@ -919,6 +979,15 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		fmt.Fprintf(stderr, "boxr run: %v\n", err)
 		return 2
 	}
+	var admissionDecision *container.AdmissionDecision
+	if !createOnly {
+		decision, admissionErr := evaluateContainerAdmission(opts, imageReference)
+		if admissionErr != nil {
+			fmt.Fprintf(stderr, "boxr run: %v\n", admissionErr)
+			return 1
+		}
+		admissionDecision = decision
+	}
 	if opts.RestartPolicy != "" && opts.RestartPolicy != "no" &&
 		!detached && detachedReadyWriter == nil && !dryRun && !createOnly {
 		fmt.Fprintln(stderr, "boxr run: restart policies require --detach")
@@ -947,6 +1016,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	if dryRun {
 		plan := buildRunPlan(commandArgs, opts)
 		plan.ImageReference = imageReference
+		plan.Admission = admissionDecision
 		return writeJSON(stdout, plan, stderr, "boxr run --dry-run")
 	}
 	if detached && detachedReadyWriter == nil {
@@ -1081,9 +1151,9 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			},
 		}
 		if internalSecretFDs {
-			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], opts, sealedSecretFiles, runHooks)
+			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, sealedSecretFiles, runHooks)
 		} else {
-			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, runHooks)
+			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, secretSources, runHooks)
 		}
 		if cleanupStdin != nil {
 			cleanupStdin()
@@ -1241,6 +1311,7 @@ type runPlan struct {
 	SeccompProfile         string                  `json:"seccompProfile,omitempty"`
 	SecurityProfile        string                  `json:"securityProfile,omitempty"`
 	ResourceProfile        string                  `json:"resourceProfile,omitempty"`
+	Admission              *container.AdmissionDecision `json:"admission,omitempty"`
 	NoContainerStateMade   bool                    `json:"noContainerStateCreated"`
 }
 
