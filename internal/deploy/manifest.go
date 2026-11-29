@@ -75,42 +75,42 @@ type Service struct {
 // ServicePlan contains only safe-to-display metadata. It deliberately excludes
 // command contents, environment values, labels and host paths.
 type ServicePlan struct {
-	Name                     string                  `json:"name"`
-	ContainerName            string                  `json:"containerName,omitempty"`
-	Image                    string                  `json:"image,omitempty"`
-	DependsOn                []string                `json:"dependsOn,omitempty"`
-	DependsOnHealthy         []string                `json:"dependsOnHealthy,omitempty"`
-	DependsOnCompleted       []string                `json:"dependsOnCompleted,omitempty"`
-	Profiles                 []string                `json:"profiles,omitempty"`
-	ReadinessType            string                  `json:"readinessType,omitempty"`
-	Volumes                  []VolumeMount           `json:"volumes,omitempty"`
-	PublishedPorts           []container.PortMapping `json:"publishedPorts,omitempty"`
-	NetworkMode              string                  `json:"networkMode"`
-	SecurityProfile          string                  `json:"securityProfile,omitempty"`
-	ResourceProfile          string                  `json:"resourceProfile,omitempty"`
+	Name                      string                  `json:"name"`
+	ContainerName             string                  `json:"containerName,omitempty"`
+	Image                     string                  `json:"image,omitempty"`
+	DependsOn                 []string                `json:"dependsOn,omitempty"`
+	DependsOnHealthy          []string                `json:"dependsOnHealthy,omitempty"`
+	DependsOnCompleted        []string                `json:"dependsOnCompleted,omitempty"`
+	Profiles                  []string                `json:"profiles,omitempty"`
+	ReadinessType             string                  `json:"readinessType,omitempty"`
+	Volumes                   []VolumeMount           `json:"volumes,omitempty"`
+	PublishedPorts            []container.PortMapping `json:"publishedPorts,omitempty"`
+	NetworkMode               string                  `json:"networkMode"`
+	SecurityProfile           string                  `json:"securityProfile,omitempty"`
+	ResourceProfile           string                  `json:"resourceProfile,omitempty"`
 	AppArmorProfileConfigured bool                    `json:"appArmorProfileConfigured,omitempty"`
 	SELinuxLabelConfigured    bool                    `json:"selinuxLabelConfigured,omitempty"`
 	NoNewPrivileges           bool                    `json:"noNewPrivileges,omitempty"`
-	RootFSConfigured         bool                    `json:"rootfsConfigured"`
-	ReadOnlyRootFS           bool                    `json:"readOnlyRootfs"`
-	MemoryLimitBytes         int64                   `json:"memoryLimitBytes,omitempty"`
-	CPUs                     float64                 `json:"cpus,omitempty"`
-	PidsLimit                int64                   `json:"pidsLimit,omitempty"`
-	CommandArgumentCount     int                     `json:"commandArgumentCount"`
-	ClearImageCommand        bool                    `json:"clearImageCommand,omitempty"`
-	EntrypointConfigured     bool                    `json:"entrypointConfigured"`
-	EntrypointArgumentCount  int                     `json:"entrypointArgumentCount"`
-	EnvironmentEntryCount    int                     `json:"environmentEntryCount"`
-	EnvironmentFileCount     int                     `json:"environmentFileCount"`
-	StartTimeoutMS           int                     `json:"startTimeoutMs,omitempty"`
-	StopTimeoutMS            int                     `json:"stopTimeoutMs,omitempty"`
-	HealthcheckConfigured    bool                    `json:"healthcheckConfigured,omitempty"`
-	HealthcheckType          string                  `json:"healthcheckType,omitempty"`
-	HealthcheckIntervalMS    int                     `json:"healthcheckIntervalMs,omitempty"`
-	HealthcheckTimeoutMS     int                     `json:"healthcheckTimeoutMs,omitempty"`
-	HealthcheckRetries       int                     `json:"healthcheckRetries,omitempty"`
-	HealthcheckStartPeriodMS int                     `json:"healthcheckStartPeriodMs,omitempty"`
-	LabelCount               int                     `json:"labelCount"`
+	RootFSConfigured          bool                    `json:"rootfsConfigured"`
+	ReadOnlyRootFS            bool                    `json:"readOnlyRootfs"`
+	MemoryLimitBytes          int64                   `json:"memoryLimitBytes,omitempty"`
+	CPUs                      float64                 `json:"cpus,omitempty"`
+	PidsLimit                 int64                   `json:"pidsLimit,omitempty"`
+	CommandArgumentCount      int                     `json:"commandArgumentCount"`
+	ClearImageCommand         bool                    `json:"clearImageCommand,omitempty"`
+	EntrypointConfigured      bool                    `json:"entrypointConfigured"`
+	EntrypointArgumentCount   int                     `json:"entrypointArgumentCount"`
+	EnvironmentEntryCount     int                     `json:"environmentEntryCount"`
+	EnvironmentFileCount      int                     `json:"environmentFileCount"`
+	StartTimeoutMS            int                     `json:"startTimeoutMs,omitempty"`
+	StopTimeoutMS             int                     `json:"stopTimeoutMs,omitempty"`
+	HealthcheckConfigured     bool                    `json:"healthcheckConfigured,omitempty"`
+	HealthcheckType           string                  `json:"healthcheckType,omitempty"`
+	HealthcheckIntervalMS     int                     `json:"healthcheckIntervalMs,omitempty"`
+	HealthcheckTimeoutMS      int                     `json:"healthcheckTimeoutMs,omitempty"`
+	HealthcheckRetries        int                     `json:"healthcheckRetries,omitempty"`
+	HealthcheckStartPeriodMS  int                     `json:"healthcheckStartPeriodMs,omitempty"`
+	LabelCount                int                     `json:"labelCount"`
 }
 
 // Plan is deterministic for the same deployment file. Services are listed in
