@@ -4752,7 +4752,6 @@ func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
 	}
 }
 
-
 func TestRunAdmissionPolicyDeniesBeforeStateCreationAndRedactsDryRun(t *testing.T) {
 	directory := t.TempDir()
 	policyPath := filepath.Join(directory, "admission.json")
