@@ -9,13 +9,50 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const cgroupRoot = "/sys/fs/cgroup"
+const cgroup2SuperMagic = 0x63677270
 const cgroupPeriodMicros = int64(100000)
 
 func applyCgroup(pid int, options Options) (func() error, error) {
-	return configureCgroupOptionsAt(cgroupRoot, pid, options)
+	root, err := resolveCgroupRoot(os.Getenv("BOXR_CGROUP_ROOT"))
+	if err != nil {
+		return nil, err
+	}
+	return configureCgroupOptionsAt(root, pid, options)
+}
+
+// resolveCgroupRoot accepts only an absolute directory on a cgroup v2
+// filesystem. The selected directory must already be delegated to the caller;
+// controller writes below remain fail-closed when the delegation is missing.
+func resolveCgroupRoot(requested string) (string, error) {
+	if requested == "" {
+		return cgroupRoot, nil
+	}
+	if !filepath.IsAbs(requested) || filepath.Clean(requested) != requested {
+		return "", fmt.Errorf("BOXR_CGROUP_ROOT must be a canonical absolute cgroup v2 directory")
+	}
+	resolved, err := filepath.EvalSymlinks(requested)
+	if err != nil {
+		return "", fmt.Errorf("resolve BOXR_CGROUP_ROOT: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("inspect BOXR_CGROUP_ROOT: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("BOXR_CGROUP_ROOT must be a directory")
+	}
+	var filesystem syscall.Statfs_t
+	if err := syscall.Statfs(resolved, &filesystem); err != nil {
+		return "", fmt.Errorf("inspect BOXR_CGROUP_ROOT filesystem: %w", err)
+	}
+	if uint64(filesystem.Type) != uint64(cgroup2SuperMagic) {
+		return "", fmt.Errorf("BOXR_CGROUP_ROOT must be on a unified cgroup v2 filesystem")
+	}
+	return resolved, nil
 }
 
 // configureCgroupAt is separated from the system cgroup root so the cgroup
