@@ -12,6 +12,37 @@ import (
 	"time"
 )
 
+const MaxSecretMounts = 32
+
+// SecretMount records a secret name without storing the secret bytes or its
+// host source path in container state.
+type SecretMount struct {
+	Name string `json:"name"`
+}
+
+// SecretSource supplies a host-side file to RunWithSecrets. Its Path is kept
+// outside Options and is never serialized to the namespace helper.
+type SecretSource struct {
+	Name string
+	Path string
+}
+
+func validateSecretName(name string) error {
+	if name == "" || len(name) > 128 || name == "." || name == ".." {
+		return fmt.Errorf("secret name must be 1-128 characters")
+	}
+	for index, character := range name {
+		valid := character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			index > 0 && (character == '.' || character == '_' || character == '-')
+		if !valid {
+			return fmt.Errorf("secret name %q may contain only letters, digits, '.', '_' and '-' and must start with a letter or digit", name)
+		}
+	}
+	return nil
+}
+
 // Options configures a container process. Resource limits are opt-in. The
 // default filesystem and network modes intentionally preserve the original
 // boxr v0.1 behaviour unless a root filesystem or isolated network is asked for.
@@ -55,6 +86,7 @@ type Options struct {
 	MountProc           bool               `json:"mountProc,omitempty"`
 	BindMounts          []BindMount        `json:"bindMounts,omitempty"`
 	TmpfsMounts         []TmpfsMount       `json:"tmpfsMounts,omitempty"`
+	SecretMounts        []SecretMount      `json:"secretMounts,omitempty"`
 	NetworkMode         string             `json:"networkMode,omitempty"`
 	NetworkName         string             `json:"networkName,omitempty"`
 	PublishedPorts      []PortMapping      `json:"publishedPorts,omitempty"`
@@ -434,7 +466,7 @@ func (o Options) Validate() error {
 		}
 		normalizedPorts = append(normalizedPorts, normalized)
 	}
-	needsRootFS := o.ReadOnlyRootFS || o.Landlock || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || o.OverlayDir != ""
+	needsRootFS := o.ReadOnlyRootFS || o.Landlock || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || len(o.SecretMounts) > 0 || o.OverlayDir != ""
 	if needsRootFS && o.RootFS == "" {
 		return fmt.Errorf("--rootfs is required with rootfs, bind, tmpfs, or proc mount options")
 	}
@@ -503,6 +535,35 @@ func (o Options) Validate() error {
 		}
 		if mount.SizeBytes < 0 || mount.Mode > 07777 {
 			return fmt.Errorf("tmpfs mount %d has an invalid size or mode", i+1)
+		}
+	}
+
+	if len(o.SecretMounts) > MaxSecretMounts {
+		return fmt.Errorf("at most %d secret files are supported", MaxSecretMounts)
+	}
+	seenSecrets := make(map[string]struct{}, len(o.SecretMounts))
+	for index, secret := range o.SecretMounts {
+		if err := validateSecretName(secret.Name); err != nil {
+			return fmt.Errorf("secret %d: %w", index+1, err)
+		}
+		if _, exists := seenSecrets[secret.Name]; exists {
+			return fmt.Errorf("secret name %q is configured more than once", secret.Name)
+		}
+		seenSecrets[secret.Name] = struct{}{}
+	}
+	if len(o.SecretMounts) > 0 {
+		const secretDirectory = "/run/secrets"
+		for index, mount := range o.BindMounts {
+			target := filepath.Clean(mount.Target)
+			if pathWithin(target, secretDirectory) || pathWithin(secretDirectory, target) {
+				return fmt.Errorf("bind mount %d overlaps the reserved /run/secrets directory", index+1)
+			}
+		}
+		for index, mount := range o.TmpfsMounts {
+			target := filepath.Clean(mount.Target)
+			if pathWithin(target, secretDirectory) || pathWithin(secretDirectory, target) {
+				return fmt.Errorf("tmpfs mount %d overlaps the reserved /run/secrets directory", index+1)
+			}
 		}
 	}
 	if !seccompProfileSupported(o.SeccompProfile) {
