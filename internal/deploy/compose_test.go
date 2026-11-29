@@ -1183,8 +1183,13 @@ func TestLoadComposeTranslatesSupportedSecurityOptions(t *testing.T) {
 	if options.AppArmorProfile != "container-default" || !options.NoNewPrivileges {
 		t.Fatalf("translated security options = %#v", options)
 	}
-	if _, err := BuildPlan(file); err != nil {
+	plan, err := BuildPlan(file)
+	if err != nil {
 		t.Fatalf("BuildPlan: %v", err)
+	}
+	if len(plan.Services) != 1 || !plan.Services[0].AppArmorProfileConfigured ||
+		plan.Services[0].SELinuxLabelConfigured || !plan.Services[0].NoNewPrivileges {
+		t.Fatalf("redacted LSM security plan = %#v", plan.Services)
 	}
 }
 
