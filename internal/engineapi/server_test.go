@@ -4032,3 +4032,82 @@ func TestDockerDeleteClosesCachedSecretDescriptors(t *testing.T) {
 	}
 }
 
+func TestDockerCreateRejectsUnsafeSecretSourcesBeforeCreatingState(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-validation:latest"
+	importEngineAPITestImage(t, reference)
+	secretDirectory := t.TempDir()
+	privateSource := filepath.Join(secretDirectory, "private")
+	publicSource := filepath.Join(secretDirectory, "public")
+	missingSource := filepath.Join(secretDirectory, "missing")
+	symlinkSource := filepath.Join(secretDirectory, "symlink")
+	if err := os.WriteFile(privateSource, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publicSource, []byte("public"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(privateSource, symlinkSource); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		secrets   []dockerSecretReference
+		wantError string
+	}{
+		{name: "relative source", secrets: []dockerSecretReference{{Name: "token", Source: "relative/file"}}, wantError: "absolute"},
+		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "open"},
+		{name: "symlink source", secrets: []dockerSecretReference{{Name: "token", Source: symlinkSource}}, wantError: "regular"},
+		{name: "group readable source", secrets: []dockerSecretReference{{Name: "token", Source: publicSource}}, wantError: "permissions"},
+		{name: "invalid name", secrets: []dockerSecretReference{{Name: "../token", Source: privateSource}}, wantError: "Name"},
+		{name: "duplicate name", secrets: []dockerSecretReference{{Name: "token", Source: privateSource}, {Name: "token", Source: privateSource}}, wantError: "duplicate"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(dockerCreateRequest{
+				Image: reference,
+				HostConfig: dockerHostConfig{Secrets: test.secrets},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name=invalid-secret", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), test.wantError) {
+				t.Fatalf("unsafe secret create status=%d body=%s, want 400 containing %q", response.Code, response.Body.String(), test.wantError)
+			}
+		})
+	}
+	records, err := state.List(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("failed secret creates left container records behind: %#v", records)
+	}
+	server.secretMu.Lock()
+	cached := len(server.containerSecretFiles)
+	server.secretMu.Unlock()
+	if cached != 0 {
+		t.Fatalf("failed secret creates left %d descriptor cache entries", cached)
+	}
+}
+
+func TestDockerSecretReferencesRejectsResourceAndPathBounds(t *testing.T) {
+	if _, _, err := dockerSecretReferences([]dockerSecretReference{{Name: "token", Source: "/tmp/../etc/passwd"}}); err == nil {
+		t.Fatal("non-canonical absolute secret source was accepted")
+	}
+	if _, _, err := dockerSecretReferences([]dockerSecretReference{{Name: "token", Source: "/tmp/secret\nfile"}}); err == nil {
+		t.Fatal("secret source containing a newline was accepted")
+	}
+	tooMany := make([]dockerSecretReference, container.MaxSecretMounts+1)
+	for index := range tooMany {
+		tooMany[index] = dockerSecretReference{Name: fmt.Sprintf("secret-%02d", index), Source: "/tmp/source"}
+	}
+	if _, _, err := dockerSecretReferences(tooMany); err == nil {
+		t.Fatal("too many Engine API secrets were accepted")
+	}
+}
+
