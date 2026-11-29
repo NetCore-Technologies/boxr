@@ -112,10 +112,25 @@ func TestCapabilityStateDiagnosticsReportsAmbientExposure(t *testing.T) {
 		Bounding:  1<<0 | 1<<13,
 		Ambient:   1 << 13,
 	}
-	if capabilityMaskCount(state.Effective) != 2 || capabilityMaskCount(state.Ambient) != 1 {
-		t.Fatalf("capability mask counts are incorrect: %#v", state)
+	checks := capabilityStateDiagnosticsFrom(state)
+	if len(checks) != 2 {
+		t.Fatalf("capability diagnostics = %#v", checks)
+	}
+	if checks[0].Name != "Capability sets" || checks[0].Status != DiagnosticWarn {
+		t.Errorf("capability sets diagnostic = %#v, want warning when ambient capabilities are present", checks[0])
+	}
+	if checks[1].Name != "Ambient capabilities" || checks[1].Status != DiagnosticWarn ||
+		!strings.Contains(checks[1].Detail, "1 ambient capabilities") {
+		t.Errorf("ambient diagnostic = %#v, want explicit ambient exposure warning", checks[1])
 	}
 	if got := capabilityName(13); got != "CAP_NET_RAW" {
 		t.Fatalf("capabilityName(13) = %q", got)
+	}
+}
+
+func TestCapabilityStateDiagnosticsAcceptsEmptyAmbientSet(t *testing.T) {
+	checks := capabilityStateDiagnosticsFrom(linuxCapabilityState{})
+	if len(checks) != 2 || checks[0].Status != DiagnosticOK || checks[1].Status != DiagnosticOK {
+		t.Fatalf("empty capability state diagnostics = %#v, want all OK", checks)
 	}
 }
