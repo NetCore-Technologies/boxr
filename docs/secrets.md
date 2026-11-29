@@ -59,7 +59,10 @@ Host source paths and secret values are not stored in Options, container records
 - The files are readable only by the configured workload UID/GID and root within the container. Select the workload user deliberately.
 - Secret values pass through process memory and tmpfs. The implementation zeroes the temporary Go byte slices after use, but garbage-collected memory, kernel shmem, swap and crash dumps are not a hardware-backed secret vault or a guaranteed secure-erasure boundary. Protect host swap, crash dumps and source files according to your operating environment.
 - The native CLI/run path and constrained Compose `file:` secret sources are supported. Compose paths are resolved from the Compose file directory and re-supplied at service startup. Short-form secret names and long-form `source`, same-name `target`, and mode `0400` are accepted; custom `uid`/`gid`, alternate targets, weaker modes and external secret stores are rejected.
-- Docker Engine API `HostConfig.Secrets`, Compose configs, environment-backed secrets and external secret providers are not implemented; unsupported fields are not silently translated.
+- Docker Engine API supports a Boxr-specific `HostConfig.Secrets` extension using `{Name, Source}` file references. It snapshots files into sealed memfds at create, stores names only, and retains descriptors in the running daemon for start/restart. After daemon restart, a secret-enabled created/stopped container must be recreated with its source declarations; the API fails closed with HTTP 409. This is not Docker Swarm secret compatibility.
+- Compose configs, environment-backed secrets, external secret providers and custom target ownership remain unsupported; unsupported fields are not silently translated.
 - Boxr remains an early-stage runtime, not a hardened multi-tenant security boundary. Do not use it as the sole control for hostile workloads.
 
 For unattended deployments, provision the source file from a dedicated secret manager with restrictive ownership and permissions, and ensure the host-side file is removed or rotated by your secret-management workflow.
+
+See [Engine API secret extension](engine-api.md#boxr-file-backed-secret-extension) for the create/start/restart contract and daemon-restart behavior.
