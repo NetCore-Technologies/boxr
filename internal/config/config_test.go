@@ -214,6 +214,32 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	if _, ok := options.Properties["securityProfile"]; !ok {
 		t.Fatal("schema does not describe securityProfile")
 	}
+	var seccompProfile struct {
+		Enum []string `json:"enum"`
+	}
+	if err := json.Unmarshal(options.Properties["seccompProfile"], &seccompProfile); err != nil {
+		t.Fatalf("decode seccompProfile schema: %v", err)
+	}
+	if !reflect.DeepEqual(seccompProfile.Enum, []string{"", "baseline", "custom"}) {
+		t.Fatalf("seccompProfile schema enum = %v", seccompProfile.Enum)
+	}
+	var seccompPolicy struct {
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(options.Properties["seccompPolicy"], &seccompPolicy); err != nil {
+		t.Fatalf("decode seccompPolicy schema: %v", err)
+	}
+	if seccompPolicy.AdditionalProperties {
+		t.Fatal("seccompPolicy schema must reject unknown properties")
+	}
+	for _, name := range []string{"version", "defaultAction", "syscalls"} {
+		if _, ok := seccompPolicy.Properties[name]; !ok {
+			t.Errorf("seccompPolicy schema does not describe %q", name)
+		}
+	}
+
 	var networkMode struct {
 		Enum []string `json:"enum"`
 	}
