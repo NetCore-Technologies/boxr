@@ -23,6 +23,7 @@ func JSONSchema() string {
       "additionalProperties": false,
       "properties": {
         "securityProfile": {"enum": ["default", "baseline", "restricted", "untrusted"]},
+        "admissionPolicyPath": {"type": "string", "maxLength": 4096, "pattern": "^/"},
         "resourceProfile": {"enum": ["default", "micro", "small", "medium", "large"]},
         "name": {"type": "string", "maxLength": 64},
         "labels": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string"}},
