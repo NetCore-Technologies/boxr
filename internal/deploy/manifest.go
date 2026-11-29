@@ -60,6 +60,7 @@ type Service struct {
 	ClearImageCommand  bool              `json:"clearImageCommand,omitempty"`
 	Entrypoint         *[]string         `json:"entrypoint,omitempty"`
 	Options            container.Options `json:"options"`
+	SecretSources      []container.SecretSource `json:"-"`
 	DependsOn          []string          `json:"dependsOn,omitempty"`
 	DependsOnHealthy   []string          `json:"dependsOnHealthy,omitempty"`
 	DependsOnCompleted []string          `json:"dependsOnCompleted,omitempty"`
@@ -91,6 +92,8 @@ type ServicePlan struct {
 	AppArmorProfileConfigured bool                    `json:"appArmorProfileConfigured,omitempty"`
 	SELinuxLabelConfigured    bool                    `json:"selinuxLabelConfigured,omitempty"`
 	NoNewPrivileges           bool                    `json:"noNewPrivileges,omitempty"`
+	SecretCount               int                     `json:"secretCount,omitempty"`
+	SecretNames               []string                `json:"secretNames,omitempty"`
 	RootFSConfigured          bool                    `json:"rootfsConfigured"`
 	ReadOnlyRootFS            bool                    `json:"readOnlyRootfs"`
 	MemoryLimitBytes          int64                   `json:"memoryLimitBytes,omitempty"`
@@ -111,6 +114,14 @@ type ServicePlan struct {
 	HealthcheckRetries        int                     `json:"healthcheckRetries,omitempty"`
 	HealthcheckStartPeriodMS  int                     `json:"healthcheckStartPeriodMs,omitempty"`
 	LabelCount                int                     `json:"labelCount"`
+}
+
+func secretMountNames(mounts []container.SecretMount) []string {
+	names := make([]string, 0, len(mounts))
+	for _, mount := range mounts {
+		names = append(names, mount.Name)
+	}
+	return names
 }
 
 // Plan is deterministic for the same deployment file. Services are listed in
@@ -441,6 +452,22 @@ func buildPlan(file File) (Plan, error) {
 		if err := validationOptions.Validate(); err != nil {
 			return plan, fmt.Errorf("service %q has invalid container options: %w", name, err)
 		}
+		if len(service.Options.SecretMounts) != len(service.SecretSources) {
+			if len(service.Options.SecretMounts) > 0 {
+				return plan, fmt.Errorf("service %q has %d secret names but %d runtime secret sources; define file-backed Compose secrets for every requested name", name, len(service.Options.SecretMounts), len(service.SecretSources))
+			}
+		}
+		for index, mount := range service.Options.SecretMounts {
+			source := service.SecretSources[index]
+			if source.Name != mount.Name {
+				return plan, fmt.Errorf("service %q secret source %d does not match configured name %q", name, index+1, mount.Name)
+			}
+			if source.Path == "" || strings.TrimSpace(source.Path) != source.Path ||
+				len(source.Path) > 4096 || strings.ContainsRune(source.Path, '\x00') ||
+				!filepath.IsAbs(source.Path) || filepath.Clean(source.Path) != source.Path {
+				return plan, fmt.Errorf("service %q secret %q source must be a clean absolute host path", name, mount.Name)
+			}
+		}
 		readinessType := ""
 		if service.Readiness != nil {
 			if err := service.Readiness.Validate(); err != nil {
@@ -571,6 +598,8 @@ func buildPlan(file File) (Plan, error) {
 			AppArmorProfileConfigured: service.Options.AppArmorProfile != "",
 			SELinuxLabelConfigured:    service.Options.SELinuxLabel != "",
 			NoNewPrivileges:           service.Options.NoNewPrivileges,
+			SecretCount:               len(service.Options.SecretMounts),
+			SecretNames:               secretMountNames(service.Options.SecretMounts),
 			RootFSConfigured:          service.Options.RootFS != "",
 			ReadOnlyRootFS:            service.Options.ReadOnlyRootFS,
 			MemoryLimitBytes:          service.Options.MemoryLimitBytes,
