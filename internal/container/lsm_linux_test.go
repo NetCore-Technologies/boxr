@@ -11,7 +11,7 @@ import (
 )
 
 type recordingLSMAttribute struct {
-	bytes.Buffer
+	buffer   bytes.Buffer
 	closeErr error
 	writeErr error
 	closed   bool
@@ -21,7 +21,7 @@ func (attribute *recordingLSMAttribute) Write(data []byte) (int, error) {
 	if attribute.writeErr != nil {
 		return 0, attribute.writeErr
 	}
-	return attribute.Buffer.Write(data)
+	return attribute.buffer.Write(data)
 }
 
 func (attribute *recordingLSMAttribute) Close() error {
@@ -112,7 +112,7 @@ func TestApplyLSMExecLabelsUsesLegacyAppArmorAttributeOnlyWhenUnambiguous(t *tes
 	if len(paths) != 2 || paths[0] != appArmorExecAttribute || paths[1] != legacyExecAttribute {
 		t.Fatalf("fallback paths = %v", paths)
 	}
-	if got := attribute.String(); got != "exec container-default" {
+	if got := attribute.buffer.String(); got != "exec container-default" {
 		t.Fatalf("legacy AppArmor request = %q", got)
 	}
 
