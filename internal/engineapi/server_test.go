@@ -4111,3 +4111,70 @@ func TestDockerSecretReferencesRejectsResourceAndPathBounds(t *testing.T) {
 	}
 }
 
+func TestDockerRestartUsesCachedSealedSecretDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-restart-flow:latest"
+	secretPath := filepath.Join(t.TempDir(), "restart-secret")
+	secretValue := []byte("restart-flow-private-value")
+	if err := os.WriteFile(secretPath, secretValue, 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-restart-flow", "restart-token", secretPath)
+	if err := state.Start(containerID, os.Getpid()); err != nil {
+		t.Fatalf("model running secret-enabled container: %v", err)
+	}
+
+	originalPlainLauncher := launchEngineAPICreatedContainer
+	originalFileLauncher := launchEngineAPICreatedContainerWithFiles
+	defer func() {
+		launchEngineAPICreatedContainer = originalPlainLauncher
+		launchEngineAPICreatedContainerWithFiles = originalFileLauncher
+	}()
+	var stopArgs []string
+	launchEngineAPICreatedContainer = func(executable string, args []string) (string, string, error) {
+		stopArgs = append([]string(nil), args...)
+		return "", "", nil
+	}
+	var startArgs []string
+	var startedSecret []byte
+	launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (string, string, error) {
+		startArgs = append([]string(nil), args...)
+		if len(files) != 1 {
+			t.Fatalf("restart inherited %d descriptors, want 1", len(files))
+		}
+		if err := container.ValidateSealedSecretFiles([]container.SecretMount{{Name: "restart-token"}}, files); err != nil {
+			t.Fatalf("restart descriptor validation: %v", err)
+		}
+		if _, err := files[0].Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		startedSecret, err = io.ReadAll(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "", "", nil
+	}
+
+	response := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/restart?t=5")
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("secret restart status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(stopArgs) != 4 || stopArgs[0] != "stop" || stopArgs[1] != "--time" ||
+		stopArgs[2] != "5s" || stopArgs[3] != containerID {
+		t.Fatalf("secret restart stop command = %#v", stopArgs)
+	}
+	if len(startArgs) != 8 || startArgs[0] != "run" ||
+		!slices.Contains(startArgs, "--internal-secret-fds") {
+		t.Fatalf("secret restart did not invoke descriptor-aware detached run: %#v", startArgs)
+	}
+	for _, arg := range startArgs {
+		if strings.Contains(arg, secretPath) || strings.Contains(arg, string(secretValue)) {
+			t.Fatalf("secret path/value leaked into restart argv: %q", arg)
+		}
+	}
+	if !bytes.Equal(startedSecret, secretValue) {
+		t.Fatalf("restart secret memfd value = %q, want %q", startedSecret, secretValue)
+	}
+}
+
