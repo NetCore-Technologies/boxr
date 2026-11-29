@@ -621,24 +621,15 @@ func configureUserNamespace(pid int) error {
 	if err != nil {
 		return err
 	}
-	uidMap, err := formatIDMappings(uidMappings)
-	if err != nil {
-		return fmt.Errorf("format uid_map: %w", err)
-	}
-	gidMap, err := formatIDMappings(gidMappings)
-	if err != nil {
-		return fmt.Errorf("format gid_map: %w", err)
-	}
-
 	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	if err := os.WriteFile(filepath.Join(proc, "setgroups"), []byte("deny"), 0600); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("deny setgroups in user namespace: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "uid_map"), []byte(uidMap), 0600); err != nil {
-		return fmt.Errorf("write uid_map: %w", err)
+	if err := installUserNamespaceIDMap(pid, "uid_map", "newuidmap", uidMappings); err != nil {
+		return fmt.Errorf("install uid_map: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "gid_map"), []byte(gidMap), 0600); err != nil {
-		return fmt.Errorf("write gid_map: %w", err)
+	if err := installUserNamespaceIDMap(pid, "gid_map", "newgidmap", gidMappings); err != nil {
+		return fmt.Errorf("install gid_map: %w", err)
 	}
 	return nil
 }
