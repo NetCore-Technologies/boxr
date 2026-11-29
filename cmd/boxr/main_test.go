@@ -2502,6 +2502,7 @@ func TestRunUntrustedSecurityProfileRequiresRootFSAndLocksItDown(t *testing.T) {
 		NetworkMode         string `json:"networkMode"`
 		RootFSConfigured    bool   `json:"rootfsConfigured"`
 		UserNamespace       bool   `json:"userNamespace"`
+		Landlock            bool   `json:"landlock"`
 		NoNewPrivileges     bool   `json:"noNewPrivileges"`
 		SeccompProfile      string `json:"seccompProfile"`
 		DropCapabilityCount int    `json:"dropCapabilityCount"`
@@ -2509,7 +2510,7 @@ func TestRunUntrustedSecurityProfileRequiresRootFSAndLocksItDown(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.SecurityProfile != "untrusted" || plan.NetworkMode != "none" || !plan.RootFSConfigured || !plan.UserNamespace || !plan.NoNewPrivileges || plan.SeccompProfile != "baseline" || plan.DropCapabilityCount != 1 {
+	if plan.SecurityProfile != "untrusted" || plan.NetworkMode != "none" || !plan.RootFSConfigured || !plan.UserNamespace || !plan.Landlock || !plan.NoNewPrivileges || plan.SeccompProfile != "baseline" || plan.DropCapabilityCount != 1 {
 		t.Fatalf("untrusted profile was not enforced: %#v", plan)
 	}
 }
