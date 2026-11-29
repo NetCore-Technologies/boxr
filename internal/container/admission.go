@@ -260,11 +260,11 @@ func admissionHasControlOrSpace(value string) bool {
 // defaultAction is deny, at least one matching allow rule is required.
 func (policy AdmissionPolicy) Evaluate(request AdmissionRequest) AdmissionDecision {
 	decision := AdmissionDecision{
-		Allowed:        policy.DefaultAction == "allow",
-		PolicyVersion:  policy.Version,
-		PolicyDigest:   policy.digest,
+		Allowed:       policy.DefaultAction == "allow",
+		PolicyVersion: policy.Version,
+		PolicyDigest:  policy.digest,
 		DefaultAction: policy.DefaultAction,
-		Reason:         "policy default action",
+		Reason:        "policy default action",
 	}
 	for _, rule := range policy.Rules {
 		if !admissionRuleMatches(rule, request) {
