@@ -129,6 +129,9 @@ func normalizeLandlockWritablePaths(root string, paths []string) ([]string, erro
 			return nil, fmt.Errorf("Landlock writable path %q must be canonical, absolute, and contain no '..'", path)
 		}
 		clean := filepath.Clean(path)
+		if clean == root {
+			return nil, fmt.Errorf("Landlock writable path %q cannot grant write access to the entire root", clean)
+		}
 		if root != "/" && !pathWithin(root, clean) {
 			return nil, fmt.Errorf("Landlock writable path %q is outside root %q", clean, root)
 		}
