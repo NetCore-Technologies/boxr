@@ -37,6 +37,15 @@ var launchEngineAPICreatedContainer = func(executable string, args []string) (st
 	return stdoutBuffer.String(), stderrBuffer.String(), err
 }
 
+var launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (stdout, stderr string, err error) {
+	command := exec.Command(executable, args...)
+	command.ExtraFiles = append([]*os.File(nil), files...)
+	var stdoutBuffer, stderrBuffer bytes.Buffer
+	command.Stdout, command.Stderr = &stdoutBuffer, &stderrBuffer
+	err = command.Run()
+	return stdoutBuffer.String(), stderrBuffer.String(), err
+}
+
 type dockerCreateRequest struct {
 	Image        string                     `json:"Image"`
 	Cmd          []string                   `json:"Cmd"`
@@ -622,6 +631,26 @@ func (s *Server) handleContainerCreate(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusBadRequest, fmt.Errorf("container create request must contain one JSON object"))
 		return
 	}
+	secretMounts, secretSources, err := dockerSecretReferences(input.HostConfig.Secrets)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, err)
+		return
+	}
+	secretFiles, err := container.OpenSecretSources(secretMounts, secretSources)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, fmt.Errorf("HostConfig.Secrets source validation: %w", err))
+		return
+	}
+	secretFilesTransferred := false
+	defer func() {
+		if !secretFilesTransferred {
+			for _, file := range secretFiles {
+				if file != nil {
+					_ = file.Close()
+				}
+			}
+		}
+	}()
 	name, err := singleQueryValue(request.URL.Query(), "name")
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err)
@@ -648,6 +677,12 @@ func (s *Server) handleContainerCreate(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusInternalServerError, fmt.Errorf("persist private container configuration: %w", err))
 		return
 	}
+	if err := s.cacheContainerSecretFiles(record.ID, secretFiles); err != nil {
+		_ = state.RemoveCreated(record.ID)
+		writeError(writer, http.StatusInternalServerError, fmt.Errorf("cache sealed container secrets: %w", err))
+		return
+	}
+	secretFilesTransferred = true
 	writeJSON(writer, http.StatusCreated, map[string]any{
 		"Id":       record.ID,
 		"Warnings": []string{},
@@ -773,9 +808,6 @@ func createContainerRecord(name string, input dockerCreateRequest) (result state
 		}
 	}
 	validationOptions := options
-	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 || len(validationOptions.TmpfsMounts) > 0 {
-		validationOptions.RootFS = "/boxr-engine-api-create-validation"
-	}
 	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 ||
 		len(validationOptions.TmpfsMounts) > 0 || len(validationOptions.SecretMounts) > 0 {
 		validationOptions.RootFS = "/boxr-engine-api-create-validation"
