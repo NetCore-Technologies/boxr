@@ -2,7 +2,7 @@
 
 The CLI exposes this same inventory through `boxr features` and `boxr features --json`. This document is generated from the feature registry and checked by the CLI test suite.
 
-**Inventory size: 943 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
+**Inventory size: 945 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
 
 
 ## Implemented capabilities
@@ -969,3 +969,5 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 941. SELinux host enforcing and permissive diagnostics
 942. per-workload AppArmor and SELinux exec-boundary security transitions
 943. Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies
+944. Linux capability audit reads effective permitted inheritable bounding and ambient process capability masks
+945. requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set
