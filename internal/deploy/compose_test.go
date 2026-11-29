@@ -1162,7 +1162,6 @@ func TestLoadComposeSupportsServiceCompletedSuccessfullyDependency(t *testing.T)
 	}
 }
 
-
 func TestLoadComposeTranslatesSupportedSecurityOptions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "compose.yaml")
 	contents := `services:
@@ -1211,9 +1210,9 @@ func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
 		})
 	}
 	for name, contents := range map[string]string{
-		"not a list": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: apparmor=container-default\\n",
+		"not a list":       "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: apparmor=container-default\\n",
 		"non-string entry": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [true]\\n",
-		"duplicate key": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [apparmor=first, apparmor=second]\\n",
+		"duplicate key":    "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [apparmor=first, apparmor=second]\\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "compose.yaml")
