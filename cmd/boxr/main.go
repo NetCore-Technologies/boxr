@@ -585,6 +585,10 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		fmt.Fprintln(stderr, "boxr create: internal existing-container mode is not available")
 		return 2
 	}
+	if createOnly && (len(secrets) > 0 || len(opts.SecretMounts) > 0) {
+		fmt.Fprintln(stderr, "boxr create: descriptor-backed secrets are supplied at run time; use boxr run --secret")
+		return 2
+	}
 	if createOnly && imageReference == "" {
 		fmt.Fprintln(stderr, "boxr create: an image is required (use boxr pull first, then pass IMAGE)")
 		flags.Usage()
