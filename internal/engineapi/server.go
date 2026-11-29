@@ -1736,6 +1736,13 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		}
 		mounts = append(mounts, mountInfo)
 	}
+	securityOptions := make([]string, 0, 2)
+	if record.Options.AppArmorProfile != "" {
+		securityOptions = append(securityOptions, "apparmor="+record.Options.AppArmorProfile)
+	}
+	if record.Options.NoNewPrivileges {
+		securityOptions = append(securityOptions, "no-new-privileges=true")
+	}
 	tmpfsHostConfig := make(map[string]string, len(record.Options.TmpfsMounts))
 	for _, mount := range record.Options.TmpfsMounts {
 		options := fmt.Sprintf("mode=%o", mount.Mode)
@@ -1773,8 +1780,10 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		"NanoCpus":          int64(record.Options.CPUs * 1e9), "PidsLimit": record.Options.PidsLimit,
 		"RestartPolicy": map[string]any{"Name": dockerRestartPolicy(record.Options.RestartPolicy), "MaximumRetryCount": record.Options.RestartMaxRetries},
 		"PortBindings":  dockerPortBindings(record.Options), "Binds": dockerBinds(record.Options),
-		"Tmpfs":      tmpfsHostConfig,
-		"Privileged": false, "ReadonlyRootfs": record.Options.ReadOnlyRootFS,
+		"Tmpfs":        tmpfsHostConfig,
+		"SecurityOpt":  securityOptions,
+		"Privileged":   false,
+		"ReadonlyRootfs": record.Options.ReadOnlyRootFS,
 	}
 	networkAttachments, err := s.containerNetworkAttachments([]state.Record{record})
 	if err != nil {
