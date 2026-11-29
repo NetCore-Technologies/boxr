@@ -157,6 +157,10 @@ func capabilityStateDiagnostics() []Diagnostic {
 			Detail: "could not audit effective, permitted, inheritable, bounding and ambient capability sets: " + err.Error(),
 		}}
 	}
+	return capabilityStateDiagnosticsFrom(state)
+}
+
+func capabilityStateDiagnosticsFrom(state linuxCapabilityState) []Diagnostic {
 	status := DiagnosticOK
 	detail := fmt.Sprintf(
 		"kernel capability masks: effective=%d, permitted=%d, inheritable=%d, bounding=%d, ambient=%d",
