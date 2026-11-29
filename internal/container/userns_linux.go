@@ -198,6 +198,33 @@ func formatIDMappings(mappings []IDMapping) (string, error) {
 	return output.String(), nil
 }
 
+func verifyCurrentUserNamespaceIdentity(uid, gid uint32) error {
+	uidMap, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return fmt.Errorf("read current uid_map: %w", err)
+	}
+	uidMapped, err := idMappedByProcMap(uidMap, uid)
+	if err != nil {
+		return fmt.Errorf("parse current uid_map: %w", err)
+	}
+	if !uidMapped {
+		return fmt.Errorf("container UID %d is not covered by the active user namespace mapping", uid)
+	}
+
+	gidMap, err := os.ReadFile("/proc/self/gid_map")
+	if err != nil {
+		return fmt.Errorf("read current gid_map: %w", err)
+	}
+	gidMapped, err := idMappedByProcMap(gidMap, gid)
+	if err != nil {
+		return fmt.Errorf("parse current gid_map: %w", err)
+	}
+	if !gidMapped {
+		return fmt.Errorf("container GID %d is not covered by the active user namespace mapping", gid)
+	}
+	return nil
+}
+
 func idMappedByProcMap(contents []byte, id uint32) (bool, error) {
 	scanner := bufio.NewScanner(strings.NewReader(string(contents)))
 	scanner.Buffer(make([]byte, 256), 4096)
