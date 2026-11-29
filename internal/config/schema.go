@@ -47,7 +47,7 @@ func JSONSchema() string {
         "overlayDir": {"type": "string"},
         "readOnlyRootfs": {"type": "boolean"},
         "mountProc": {"type": "boolean"},
-        "bindMounts": {"type": "array", "items": {"type": "object", "required": ["source", "target"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "readOnly": {"type": "boolean"}}}},
+        "bindMounts": {"type": "array", "items": {"type": "object", "required": ["source", "target"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "readOnly": {"type": "boolean"}, "idMapped": {"type": "boolean"}}}},
         "tmpfsMounts": {"type": "array", "items": {"type": "object", "required": ["target"], "additionalProperties": false, "properties": {"target": {"type": "string"}, "sizeBytes": {"type": "integer", "minimum": 0}, "mode": {"type": "integer", "minimum": 0, "maximum": 4095}}}},
         "networkMode": {"enum": ["host", "none", "bridge"]},
         "networkName": {"type": "string", "minLength": 1, "maxLength": 31, "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
