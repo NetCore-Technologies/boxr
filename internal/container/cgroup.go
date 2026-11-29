@@ -100,22 +100,22 @@ func configureCgroupOptionsAt(root string, pid int, options Options) (func() err
 		return nil, fmt.Errorf("cgroup root cannot be empty")
 	}
 
+	controllers := requestedCgroupControllers(options)
+	if root != cgroupRoot {
+		// BOXR_CGROUP_ROOT is an empty delegated subtree. Enable the
+		// requested controllers at that boundary before creating boxr's
+		// child, so the child inherits the granted controllers.
+		if err := enableControllersForChildrenAtDelegatedRoot(root, controllers); err != nil {
+			return nil, fmt.Errorf("prepare delegated cgroup root: %w", err)
+		}
+		if options.CgroupEnabled {
+			enableAvailableOptionalControllersAtDelegatedRoot(root, []string{"cpu", "memory", "io", "pids"})
+		}
+	}
+
 	parent := filepath.Join(root, "boxr")
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return nil, fmt.Errorf("create cgroup parent %s: %w", parent, err)
-	}
-	controllers := make([]string, 0, 4)
-	if memoryLimitBytes > 0 || options.MemoryHighBytes > 0 || options.MemoryLowBytes > 0 || options.MemoryMinBytes > 0 || options.MemorySwapMaxBytes > 0 || options.MemorySwapMaxSet || options.MemoryOOMGroup {
-		controllers = append(controllers, "memory")
-	}
-	if cpus > 0 || options.CPUWeight > 0 {
-		controllers = append(controllers, "cpu")
-	}
-	if options.PidsLimit > 0 {
-		controllers = append(controllers, "pids")
-	}
-	if options.IOWeight > 0 {
-		controllers = append(controllers, "io")
 	}
 	if err := enableControllersForChildren(root, parent, controllers); err != nil {
 		return nil, fmt.Errorf("prepare cgroup controllers: %w", err)
@@ -208,6 +208,92 @@ func configureCgroupOptionsAt(root string, pid int, options Options) (func() err
 // requested controllers in boxr's empty parent cgroup before creating a child.
 // cgroup v2 requires controllers to be enabled at every parent level; checking
 // only the mount root is not enough for /sys/fs/cgroup/boxr/<pid>.
+func requestedCgroupControllers(options Options) []string {
+	controllers := make([]string, 0, 4)
+	if options.MemoryLimitBytes > 0 || options.MemoryHighBytes > 0 || options.MemoryLowBytes > 0 ||
+		options.MemoryMinBytes > 0 || options.MemorySwapMaxBytes > 0 ||
+		options.MemorySwapMaxSet || options.MemoryOOMGroup {
+		controllers = append(controllers, "memory")
+	}
+	if options.CPUs > 0 || options.CPUWeight > 0 {
+		controllers = append(controllers, "cpu")
+	}
+	if options.PidsLimit > 0 {
+		controllers = append(controllers, "pids")
+	}
+	if options.IOWeight > 0 {
+		controllers = append(controllers, "io")
+	}
+	return controllers
+}
+
+func enableControllersForChildrenAtDelegatedRoot(root string, requested []string) error {
+	if len(requested) == 0 {
+		return nil
+	}
+	available, err := readControllerSet(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return fmt.Errorf("read delegated cgroup.controllers: %w", err)
+	}
+	enabled, err := readControllerSet(filepath.Join(root, "cgroup.subtree_control"))
+	if err != nil {
+		return fmt.Errorf("read delegated cgroup.subtree_control: %w", err)
+	}
+	pending := make([]string, 0, len(requested))
+	for _, controller := range requested {
+		if !available[controller] {
+			return fmt.Errorf("%s controller is not delegated to BOXR_CGROUP_ROOT", controller)
+		}
+		if !enabled[controller] {
+			pending = append(pending, "+"+controller)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	processes, err := os.ReadFile(filepath.Join(root, "cgroup.procs"))
+	if err != nil {
+		return fmt.Errorf("read delegated cgroup.procs: %w", err)
+	}
+	if strings.TrimSpace(string(processes)) != "" {
+		return fmt.Errorf("delegated cgroup root must be empty before enabling child controllers; move Boxr and other processes to a sibling cgroup")
+	}
+	controlPath := filepath.Join(root, "cgroup.subtree_control")
+	if err := writeCgroupFile(controlPath, strings.Join(pending, " ")); err != nil {
+		return fmt.Errorf("enable delegated controllers %s: %w", strings.Join(requested, ", "), err)
+	}
+	refreshed, err := readControllerSet(controlPath)
+	if err != nil {
+		return fmt.Errorf("verify delegated controller activation: %w", err)
+	}
+	for _, controller := range requested {
+		if !refreshed[controller] {
+			return fmt.Errorf("%s controller did not become enabled for delegated children", controller)
+		}
+	}
+	return nil
+}
+
+func enableAvailableOptionalControllersAtDelegatedRoot(root string, requested []string) {
+	available, err := readControllerSet(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return
+	}
+	enabled, err := readControllerSet(filepath.Join(root, "cgroup.subtree_control"))
+	if err != nil {
+		return
+	}
+	candidates := make([]string, 0, len(requested))
+	for _, controller := range requested {
+		if available[controller] && !enabled[controller] {
+			candidates = append(candidates, controller)
+		}
+	}
+	if len(candidates) > 0 {
+		_ = enableControllersForChildrenAtDelegatedRoot(root, candidates)
+	}
+}
+
 func enableAvailableOptionalControllers(root, parent string, requested []string) {
 	rootAvailable, err := readControllerSet(filepath.Join(root, "cgroup.controllers"))
 	if err != nil {
