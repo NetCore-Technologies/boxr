@@ -4690,7 +4690,7 @@ func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
 func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
 	file := deploy.File{Services: map[string]deploy.Service{
 		"api": {
-			Options: container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
 			SecretSources: []container.SecretSource{{Name: "other-secret", Path: "/tmp/private"}},
 		},
 	}}
