@@ -3952,6 +3952,8 @@ var implementedFeatures = []string{
 	"SELinux host enforcing and permissive diagnostics",
 	"per-workload AppArmor and SELinux exec-boundary security transitions",
 	"Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies",
+	"Linux capability audit reads effective permitted inheritable bounding and ambient process capability masks",
+	"requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set",
 }
 
 func printFeatures(stdout io.Writer) {
