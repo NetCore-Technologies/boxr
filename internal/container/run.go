@@ -613,20 +613,31 @@ func ensureOverlayDirectory(path string) error {
 	return nil
 }
 
-// configureUserNamespace maps the invoking host UID/GID to root inside the
-// newly-created user namespace. The helper is blocked on its startup pipe until
-// these files have been written successfully.
+// configureUserNamespace maps the invoking account to container root and
+// adds every non-overlapping subordinate ID range granted by /etc/subuid and
+// /etc/subgid. The child remains blocked until both maps are installed.
 func configureUserNamespace(pid int) error {
-	uid := os.Getuid()
-	gid := os.Getgid()
-	proc := "/proc/" + strconv.Itoa(pid)
-	if err := os.WriteFile(filepath.Join(proc, "setgroups"), []byte("deny"), 0600); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("write setgroups: %w", err)
+	uidMappings, gidMappings, err := resolveUserNamespaceMappings()
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(filepath.Join(proc, "uid_map"), []byte(fmt.Sprintf("0 %d 1\n", uid)), 0600); err != nil {
+	uidMap, err := formatIDMappings(uidMappings)
+	if err != nil {
+		return fmt.Errorf("format uid_map: %w", err)
+	}
+	gidMap, err := formatIDMappings(gidMappings)
+	if err != nil {
+		return fmt.Errorf("format gid_map: %w", err)
+	}
+
+	proc := filepath.Join("/proc", strconv.Itoa(pid))
+	if err := os.WriteFile(filepath.Join(proc, "setgroups"), []byte("deny"), 0600); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("deny setgroups in user namespace: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(proc, "uid_map"), []byte(uidMap), 0600); err != nil {
 		return fmt.Errorf("write uid_map: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "gid_map"), []byte(fmt.Sprintf("0 %d 1\n", gid)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(proc, "gid_map"), []byte(gidMap), 0600); err != nil {
 		return fmt.Errorf("write gid_map: %w", err)
 	}
 	return nil
