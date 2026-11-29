@@ -425,7 +425,7 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 416. restricted security profile enforces no-new-privileges and seccomp
 417. restricted security profile drops high-risk Linux capabilities
 418. untrusted security profile requires an explicit root filesystem
-419. untrusted security profile enforces read-only rootfs
+419. untrusted security profile enforces read-only rootfs with Landlock write restrictions for bind and tmpfs allowlisted paths
 420. security profiles apply after user flags so weaker flags cannot relax mandatory controls
 421. security profile is recorded in container metadata and dry-run plans
 422. strict JSON Schema for versioned run configuration
