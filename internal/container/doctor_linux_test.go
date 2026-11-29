@@ -87,11 +87,20 @@ func TestCgroupDiagnosticsAtReportsUnavailableFilesystem(t *testing.T) {
 
 func TestDoctorIncludesPlatformAndSecurityChecks(t *testing.T) {
 	checks := Doctor()
-	if len(checks) < 7 {
+	if len(checks) < 9 {
 		t.Fatalf("Doctor() returned only %d checks", len(checks))
 	}
 	if checks[0].Name != "Platform" || checks[0].Status != DiagnosticOK {
 		t.Fatalf("platform check = %#v, want Linux OK", checks[0])
+	}
+	seen := make(map[string]bool, len(checks))
+	for _, check := range checks {
+		seen[check.Name] = true
+	}
+	for _, required := range []string{"User namespace", "Rootless ID mappings", "cgroup v2"} {
+		if !seen[required] {
+			t.Errorf("Doctor() omitted the %q readiness check: %#v", required, checks)
+		}
 	}
 	last := checks[len(checks)-1]
 	if last.Name != "Security boundary" || last.Status != DiagnosticWarn {
