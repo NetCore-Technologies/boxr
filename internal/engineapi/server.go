@@ -1778,12 +1778,12 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		"MemoryReservation": record.Options.MemoryLowBytes,
 		"MemorySwap":        dockerMemorySwapTotal(record.Options),
 		"NanoCpus":          int64(record.Options.CPUs * 1e9), "PidsLimit": record.Options.PidsLimit,
-		"RestartPolicy": map[string]any{"Name": dockerRestartPolicy(record.Options.RestartPolicy), "MaximumRetryCount": record.Options.RestartMaxRetries},
-		"PortBindings":  dockerPortBindings(record.Options), "Binds": dockerBinds(record.Options),
-		"Tmpfs":        tmpfsHostConfig,
-		"SecurityOpt":  securityOptions,
-		"Privileged":   false,
-		"ReadonlyRootfs": record.Options.ReadOnlyRootFS,
+		"RestartPolicy":     map[string]any{"Name": dockerRestartPolicy(record.Options.RestartPolicy), "MaximumRetryCount": record.Options.RestartMaxRetries},
+		"PortBindings":      dockerPortBindings(record.Options), "Binds": dockerBinds(record.Options),
+		"Tmpfs":             tmpfsHostConfig,
+		"SecurityOpt":       securityOptions,
+		"Privileged":        false,
+		"ReadonlyRootfs":    record.Options.ReadOnlyRootFS,
 	}
 	networkAttachments, err := s.containerNetworkAttachments([]state.Record{record})
 	if err != nil {
