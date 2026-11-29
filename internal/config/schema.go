@@ -47,6 +47,8 @@ func JSONSchema() string {
         "overlayDir": {"type": "string"},
         "readOnlyRootfs": {"type": "boolean"},
         "landlock": {"type": "boolean"},
+        "appArmorProfile": {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9_:.\\/-]+$"},
+        "selinuxLabel": {"type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_.:,\\-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.:,\\-]+$"},
         "mountProc": {"type": "boolean"},
         "bindMounts": {"type": "array", "items": {"type": "object", "required": ["source", "target"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "readOnly": {"type": "boolean"}, "idMapped": {"type": "boolean"}}}},
         "tmpfsMounts": {"type": "array", "items": {"type": "object", "required": ["target"], "additionalProperties": false, "properties": {"target": {"type": "string"}, "sizeBytes": {"type": "integer", "minimum": 0}, "mode": {"type": "integer", "minimum": 0, "maximum": 4095}}}},
