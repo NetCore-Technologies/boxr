@@ -157,7 +157,7 @@ type passwdEntry struct {
 }
 
 func findPasswdByName(root, name string) (passwdEntry, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "passwd"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "passwd"))
 	if err != nil {
 		return passwdEntry{}, false, err
 	}
@@ -180,7 +180,7 @@ func findPasswdByName(root, name string) (passwdEntry, bool, error) {
 }
 
 func findPasswdByUID(root string, uid int) (passwdEntry, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "passwd"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "passwd"))
 	if err != nil {
 		return passwdEntry{}, false, err
 	}
@@ -206,7 +206,7 @@ func findPasswdByUID(root string, uid int) (passwdEntry, bool, error) {
 }
 
 func findGroupByName(root, name string) (int, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "group"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "group"))
 	if err != nil {
 		return 0, false, err
 	}
@@ -228,7 +228,7 @@ func findGroupByName(root, name string) (int, bool, error) {
 }
 
 func supplementaryGroupsForUser(root, user string, primaryGID int) ([]int, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "group"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "group"))
 	if err != nil {
 		return nil, err
 	}
@@ -266,21 +266,30 @@ func supplementaryGroupsForUser(root, user string, primaryGID int) ([]int, error
 	return groups, nil
 }
 
-func readIdentityDatabase(path string) ([]string, error) {
-	file, err := os.Open(path)
+func readIdentityDatabase(rootPath, relativePath string) ([]string, error) {
+	if relativePath == "" || !filepath.IsLocal(relativePath) {
+		return nil, fmt.Errorf("identity database path %q must be relative to the container rootfs", relativePath)
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, fmt.Errorf("open container rootfs: %w", err)
+	}
+	defer root.Close()
+
+	file, err := root.Open(relativePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, fmt.Errorf("open %s in container rootfs: %w", relativePath, err)
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxIdentityDatabaseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s in container rootfs: %w", relativePath, err)
 	}
 	if len(data) > maxIdentityDatabaseBytes {
-		return nil, fmt.Errorf("%s exceeds the %d-byte identity database limit", path, maxIdentityDatabaseBytes)
+		return nil, fmt.Errorf("%s exceeds the %d-byte identity database limit", relativePath, maxIdentityDatabaseBytes)
 	}
 	return strings.Split(string(data), "\n"), nil
 }
