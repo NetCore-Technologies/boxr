@@ -476,22 +476,8 @@ Use `boxr image pull --authfile ~/.docker/config.json REGISTRY/IMAGE:TAG` or the
 # Apply a practical hardening baseline (seccomp, no-new-privileges, NET_RAW dropped)
 boxr run --security-profile baseline -- /bin/sh
 
-# Load an architecture-aware custom seccomp policy (this example blocks AF_INET sockets)
-cat > ./seccomp-policy.json <<'JSON'
-{
-  "version": 1,
-  "architectures": ["amd64", "arm64"],
-  "defaultAction": "allow",
-  "syscalls": [
-    {
-      "names": ["socket"],
-      "action": "errno",
-      "args": [{"index": 0, "op": "eq", "value": 2}]
-    }
-  ]
-}
-JSON
-boxr run --seccomp-profile custom --seccomp-policy-file ./seccomp-policy.json -- /bin/sh
+# Apply the checked-in architecture-aware policy (rejects AF_INET socket creation)
+boxr run --seccomp-profile custom --seccomp-policy-file ./examples/seccomp/block-ipv4-sockets.json -- /bin/sh
 
 # Disable container networking, use a private user namespace and drop high-risk capabilities
 boxr run --security-profile restricted -- /bin/sh
