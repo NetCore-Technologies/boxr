@@ -3,8 +3,8 @@
 package container
 
 import (
-	"encoding/json"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -380,4 +380,3 @@ func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
 		t.Fatalf("secret descriptor helper output = %q", output.String())
 	}
 }
-
