@@ -126,3 +126,20 @@ func TestSeccompSyscallNamesAreStrictLowercaseIdentifiers(t *testing.T) {
 		t.Fatal("test policy fixture unexpectedly changed")
 	}
 }
+
+func FuzzDecodeSeccompPolicy(f *testing.F) {
+	f.Add(validSeccompPolicyJSON())
+	f.Add([]byte(`{"version":1,"defaultAction":"allow","syscalls":[]}`))
+	f.Add([]byte(`{"version":1,"version":1,"defaultAction":"allow","syscalls":[]}`))
+	f.Add([]byte(`{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"masked_eq","value":3,"mask":1}]}]}`))
+	f.Add([]byte(`{"version":2,"defaultAction":"trace","syscalls":null}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		policy, err := DecodeSeccompPolicy(data)
+		if err != nil {
+			return
+		}
+		if err := ValidateSeccompPolicy(policy); err != nil {
+			t.Fatalf("decoder returned an invalid policy: %v", err)
+		}
+	})
+}
