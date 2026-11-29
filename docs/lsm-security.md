@@ -67,3 +67,33 @@ On kernels exposing only AppArmor's legacy shared exec attribute, AppArmor-only 
 An LSM transition is only as restrictive as the administrator-provided policy. Boxr does not audit the policy's rules or prove that the selected profile prevents all host access. A permissive SELinux mode does not enforce policy. AppArmor/SELinux, seccomp, capabilities, user namespaces and Landlock are defence-in-depth layers, not a claim that Boxr is a hardened multi-tenant sandbox.
 
 The host doctor reports whether AppArmor and SELinux are present/enabled or enforcing/permissive where the kernel interfaces are readable. That host report is informational and does not prove that a particular workload transition will succeed.
+
+
+## Docker Engine API and Compose
+
+Docker Engine API container creation accepts the safe subset through `HostConfig.SecurityOpt`:
+
+```json
+{
+  "Image": "example/api:1.0",
+  "HostConfig": {
+    "SecurityOpt": [
+      "apparmor=container-default",
+      "no-new-privileges=true"
+    ]
+  }
+}
+```
+
+Compose services can use the same subset:
+
+```yaml
+services:
+  api:
+    image: example/api:1.0
+    security_opt:
+      - apparmor=container-default
+      - no-new-privileges=true
+```
+
+The shared parser accepts only `apparmor=PROFILE` and `no-new-privileges=true|false`, rejects duplicate keys and applies changes atomically. Unsupported `seccomp=` and `label=` values, `apparmor=unconfined`, and unknown security options are rejected. Docker's SELinux `label=` shorthand is not mapped to a Boxr SELinux context because automatic type/MCS allocation and lifecycle management are not implemented. Supply a complete SELinux context through Boxr's native CLI or versioned run config instead.
