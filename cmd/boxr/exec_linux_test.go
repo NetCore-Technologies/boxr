@@ -18,35 +18,35 @@ import (
 
 func TestExecHelperConfigPreservesLandlockAndCustomSeccomp(t *testing.T) {
 	policy := &container.SeccompPolicy{
-		Version: 1,
+		Version:       1,
 		Architectures: []string{"amd64", "arm64"},
 		DefaultAction: "allow",
 		Syscalls: []container.SeccompSyscallRule{{
-			Names: []string{"socket"},
+			Names:  []string{"socket"},
 			Action: "errno",
-			Args: []container.SeccompArgRule{{Index: 0, Op: "eq", Value: 2}},
+			Args:   []container.SeccompArgRule{{Index: 0, Op: "eq", Value: 2}},
 		}},
 	}
 	options := container.Options{
-		RootFS: "/var/lib/boxr/rootfs",
+		RootFS:         "/var/lib/boxr/rootfs",
 		ReadOnlyRootFS: true,
-		Landlock: true,
+		Landlock:       true,
 		BindMounts: []container.BindMount{
 			{Source: "/srv/data", Target: "/data", ReadOnly: false},
 			{Source: "/srv/secrets", Target: "/secrets", ReadOnly: true},
 		},
-		TmpfsMounts: []container.TmpfsMount{{Target: "/tmp"}},
+		TmpfsMounts:    []container.TmpfsMount{{Target: "/tmp"}},
 		SeccompProfile: "custom",
-		SeccompPolicy: policy,
+		SeccompPolicy:  policy,
 	}
 	config := execHelperConfig{
-		RootFS: options.RootFS != "",
-		ReadOnlyRootFS: options.ReadOnlyRootFS,
-		Landlock: options.Landlock,
+		RootFS:                options.RootFS != "",
+		ReadOnlyRootFS:        options.ReadOnlyRootFS,
+		Landlock:              options.Landlock,
 		LandlockWritablePaths: execLandlockWritablePathTargets(options),
-		SeccompProfile: options.SeccompProfile,
-		SeccompPolicy: options.SeccompPolicy,
-		Command: []string{"/bin/true"},
+		SeccompProfile:        options.SeccompProfile,
+		SeccompPolicy:         options.SeccompPolicy,
+		Command:               []string{"/bin/true"},
 	}
 	encoded, err := json.Marshal(config)
 	if err != nil {
