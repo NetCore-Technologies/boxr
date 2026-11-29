@@ -32,15 +32,40 @@ func prepareContainerUser(spec string, userNamespace bool) (func() error, bool, 
 		return nil, false, err
 	}
 	if userNamespace {
-		if identity.uid != 0 || identity.gid != 0 {
-			return nil, false, fmt.Errorf("user namespaces currently map only container UID/GID 0")
+		uid, err := uint32ID(identity.uid)
+		if err != nil {
+			return nil, false, fmt.Errorf("container UID: %w", err)
+		}
+		gid, err := uint32ID(identity.gid)
+		if err != nil {
+			return nil, false, fmt.Errorf("container GID: %w", err)
+		}
+		if err := verifyCurrentUserNamespaceIdentity(uid, gid); err != nil {
+			return nil, false, err
+		}
+		// setgroups is deliberately denied while installing unprivileged
+		// gid_map entries. The primary GID remains changeable within the
+		// mapped range; supplementary groups are not elevated from the host.
+		if identity.gid != os.Getegid() {
+			if err := syscall.Setgid(identity.gid); err != nil {
+				return nil, false, fmt.Errorf("set mapped primary GID %d: %w", identity.gid, err)
+			}
 		}
 		return func() error {
-			if identity.home != "" {
-				return os.Setenv("HOME", identity.home)
+			if identity.uid != os.Geteuid() {
+				if err := syscall.Setuid(identity.uid); err != nil {
+					return fmt.Errorf("set mapped UID %d: %w", identity.uid, err)
+				}
+			}
+			home := identity.home
+			if home == "" {
+				home = "/"
+			}
+			if err := os.Setenv("HOME", home); err != nil {
+				return fmt.Errorf("set HOME: %w", err)
 			}
 			return nil
-		}, false, nil
+		}, identity.uid != 0, nil
 	}
 
 	if os.Geteuid() != 0 {
@@ -89,7 +114,6 @@ func prepareContainerUser(spec string, userNamespace bool) (func() error, bool, 
 		return nil
 	}, identity.uid != 0, nil
 }
-
 func resolveContainerUserAt(root, spec string) (containerUserIdentity, error) {
 	var identity containerUserIdentity
 	if err := validateUserSpec(spec); err != nil {
