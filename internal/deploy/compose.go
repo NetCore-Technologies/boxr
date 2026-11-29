@@ -515,7 +515,7 @@ func convertComposeService(name string, source composeService, networkNames map[
 		TmpfsMounts:      tmpfsMounts,
 		ReadOnlyRootFS:   source.ReadOnly,
 		DropCapabilities: capabilityDrops,
-		SecretMounts:    secretMounts,
+		SecretMounts:     secretMounts,
 		Healthcheck:      healthcheck,
 		StopSignal:       stopSignal,
 		User:             user,
