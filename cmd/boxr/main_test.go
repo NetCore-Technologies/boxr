@@ -4538,4 +4538,3 @@ func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
 		t.Fatal("oversized policy file was accepted")
 	}
 }
-
