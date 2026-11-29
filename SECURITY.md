@@ -8,6 +8,8 @@ Do not use boxr to run untrusted code, hostile multi-tenant workloads, or worklo
 
 The local container state store uses a private directory and `0600` records. Environment variable values are not written to state. Command arguments, labels and selected runtime configuration are saved for inspection; do not place secrets in command-line arguments or labels.
 
+Explicit AppArmor and SELinux execution labels are passed to the kernel through the current process's LSM exec attributes immediately before workload fork/exec. The workload transition is authorized by the host LSM policy; Boxr does not bypass policy checks. A requested transition that the kernel cannot validate is a startup failure. These options require the target AppArmor profile or SELinux context to be provisioned by the host administrator; Boxr does not currently generate or load LSM policy files, allocate SELinux MCS categories, or provide a complete sandbox boundary. Use `boxr run --dry-run` to validate option syntax only; it cannot prove that a host profile is loaded or that the kernel will authorize the transition.
+
 Rootfs extraction rejects path traversal, unsafe symlinks, duplicate entries, special files and oversized archives. `boxr rootfs audit PATH` and `boxr image audit NAME:TAG` provide a metadata preflight for setuid/setgid objects, world-writable paths, special files and relative symlink escapes; the audit does not follow symlink targets and is not a malware scanner. Review rootfs content before running it with elevated privileges.
 
 ## Reporting a vulnerability
