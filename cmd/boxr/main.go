@@ -709,9 +709,9 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			fmt.Fprintln(stderr, "boxr run: inherited secret descriptors require an internal detached existing-container start")
 			return 2
 		}
-		sealedSecretFiles, err = container.OpenInheritedSecretFiles(opts.SecretMounts, internalSecretFDBase)
-		if err != nil {
-			fmt.Fprintf(stderr, "boxr run: inherited secret descriptors: %v\n", err)
+		sealedSecretFiles, openErr := container.OpenInheritedSecretFiles(opts.SecretMounts, internalSecretFDBase)
+		if openErr != nil {
+			fmt.Fprintf(stderr, "boxr run: inherited secret descriptors: %v\n", openErr)
 			return 2
 		}
 		defer func() {
@@ -1085,6 +1085,15 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	startedAny := false
 	var runErr error
 	for {
+		decision, admissionErr := evaluateContainerAdmission(opts, imageReference)
+		if admissionErr != nil {
+			runErr = admissionErr
+			break
+		}
+		admissionDecision = decision
+		runtimeOptions := opts
+		runtimeOptions.AdmissionPolicyPath = ""
+
 		var stdinReader io.Reader
 		var cleanupStdin func()
 		if opts.OpenStdin {
