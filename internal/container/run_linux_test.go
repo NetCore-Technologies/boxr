@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -163,5 +164,43 @@ func TestRunAsInitForwardsUserSignalsToWorkloadGroup(t *testing.T) {
 				t.Fatalf("runAsInit did not reap workload after forwarding %s", test.name)
 			}
 		})
+	}
+}
+
+
+func TestDropLinuxCapabilitiesKernelPostconditionsHelper(t *testing.T) {
+	if os.Getenv("BOXR_CAPABILITY_DROP_TEST_HELPER") != "1" {
+		return
+	}
+	if err := dropLinuxCapabilities([]string{"NET_RAW"}); err != nil {
+		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+			t.Log("BOXR_CAPABILITY_DROP_SKIPPED: runner does not delegate CAP_SETPCAP")
+			return
+		}
+		t.Fatalf("dropLinuxCapabilities(NET_RAW): %v", err)
+	}
+	state, err := readLinuxCapabilityState()
+	if err != nil {
+		t.Fatalf("read capability state after drop: %v", err)
+	}
+	if err := verifyDroppedCapabilityState(state, []string{"NET_RAW"}, false); err != nil {
+		t.Fatalf("kernel capability postcondition: %v", err)
+	}
+}
+
+func TestDropLinuxCapabilitiesVerifiesKernelPostconditionsInSubprocess(t *testing.T) {
+	command := exec.Command(os.Args[0], "-test.run=^TestDropLinuxCapabilitiesKernelPostconditionsHelper$")
+	command.Env = append(os.Environ(), "BOXR_CAPABILITY_DROP_TEST_HELPER=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("capability drop subprocess failed: %v\n%s", err, output)
+	}
+	if strings.Contains(string(output), "BOXR_CAPABILITY_DROP_SKIPPED") {
+		t.Skipf("kernel capability-drop integration unavailable: %s", strings.TrimSpace(string(output)))
+	}
+	if !strings.Contains(string(output), "PASS") && !strings.Contains(string(output), "ok") {
+		// The child test runner can suppress the package summary when the
+		// selected test succeeds; absence of an error exit remains the signal.
+		t.Logf("capability drop subprocess output: %s", strings.TrimSpace(string(output)))
 	}
 }
