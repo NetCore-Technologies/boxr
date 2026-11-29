@@ -62,6 +62,7 @@ type Options struct {
 	UserNamespace       bool               `json:"userNamespace,omitempty"`
 	NoNewPrivileges     bool               `json:"noNewPrivileges,omitempty"`
 	SeccompProfile      string             `json:"seccompProfile,omitempty"`
+	SeccompPolicy       *SeccompPolicy      `json:"seccompPolicy,omitempty"`
 	DropCapabilities    []string           `json:"dropCapabilities,omitempty"`
 }
 
@@ -487,7 +488,14 @@ func (o Options) Validate() error {
 		}
 	}
 	if !seccompProfileSupported(o.SeccompProfile) {
-		return fmt.Errorf("seccomp profile %q is unsupported on %s/%s (supported Linux profile: baseline)", o.SeccompProfile, runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("seccomp profile %q is unsupported on %s/%s", o.SeccompProfile, runtime.GOOS, runtime.GOARCH)
+	}
+	if o.SeccompProfile == "custom" {
+		if err := ValidateSeccompPolicy(o.SeccompPolicy); err != nil {
+			return fmt.Errorf("custom seccomp policy: %w", err)
+		}
+	} else if o.SeccompPolicy != nil {
+		return fmt.Errorf("seccompPolicy requires seccompProfile custom")
 	}
 	for _, capability := range o.DropCapabilities {
 		if _, ok := capabilityNumber(capability); !ok && !strings.EqualFold(capability, "ALL") {
