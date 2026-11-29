@@ -502,6 +502,7 @@ func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
 func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) int {
 	var detached bool
 	var opts container.Options
+	var err error
 	var memory, memoryHigh, memoryLow, memoryMin, memorySwap string
 	var restartDelay time.Duration
 	var configPath string
@@ -1024,7 +1025,6 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	}
 
 	var record state.Record
-	var err error
 	if existingID != "" {
 		record, err = state.Get(existingID)
 		if err == nil && record.Status != "created" && record.Status != "exited" && record.Status != "failed" {
@@ -1151,9 +1151,9 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			},
 		}
 		if internalSecretFDs {
-			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, sealedSecretFiles, runHooks)
+			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], opts, sealedSecretFiles, runHooks)
 		} else {
-			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, secretSources, runHooks)
+			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, runHooks)
 		}
 		if cleanupStdin != nil {
 			cleanupStdin()
