@@ -50,7 +50,6 @@ type Options struct {
 	OverlayDir          string             `json:"overlayDir,omitempty"`
 	ReadOnlyRootFS      bool               `json:"readOnlyRootfs,omitempty"`
 	Landlock            bool               `json:"landlock,omitempty"`
-	Landlock            bool               `json:"landlock,omitempty"`
 	MountProc           bool               `json:"mountProc,omitempty"`
 	BindMounts          []BindMount        `json:"bindMounts,omitempty"`
 	TmpfsMounts         []TmpfsMount       `json:"tmpfsMounts,omitempty"`
@@ -443,9 +442,6 @@ func (o Options) Validate() error {
 	}
 	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
 		return fmt.Errorf("Landlock rootfs policy requires --rootfs and --read-only-rootfs")
-	}
-	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
-		return fmt.Errorf("Landlock read-only policy requires --rootfs and --read-only-rootfs")
 	}
 	if o.OverlayDir != "" {
 		if !filepath.IsAbs(o.OverlayDir) || filepath.Clean(o.OverlayDir) == "/" {
