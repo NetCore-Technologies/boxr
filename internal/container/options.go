@@ -54,6 +54,7 @@ func ValidateSecretName(name string) error {
 // boxr v0.1 behaviour unless a root filesystem or isolated network is asked for.
 type Options struct {
 	SecurityProfile     string             `json:"securityProfile,omitempty"`
+	AdmissionPolicyPath string             `json:"admissionPolicyPath,omitempty"`
 	ResourceProfile     string             `json:"resourceProfile,omitempty"`
 	Name                string             `json:"name,omitempty"`
 	User                string             `json:"user,omitempty"`
@@ -486,6 +487,13 @@ func (o Options) Validate() error {
 	}
 	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
 		return fmt.Errorf("Landlock rootfs policy requires --rootfs and --read-only-rootfs")
+	}
+	if o.AdmissionPolicyPath != "" {
+		if strings.TrimSpace(o.AdmissionPolicyPath) != o.AdmissionPolicyPath ||
+			len(o.AdmissionPolicyPath) > 4096 || strings.ContainsRune(o.AdmissionPolicyPath, '\x00') ||
+			!filepath.IsAbs(o.AdmissionPolicyPath) || filepath.Clean(o.AdmissionPolicyPath) != o.AdmissionPolicyPath {
+			return fmt.Errorf("admission policy path must be a clean absolute path")
+		}
 	}
 	if o.AppArmorProfile != "" {
 		if err := validateAppArmorProfileName(o.AppArmorProfile); err != nil {
