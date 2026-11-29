@@ -55,7 +55,45 @@ func JSONSchema() string {
         "publishedPorts": {"type": "array", "maxItems": 128, "items": {"type": "object", "additionalProperties": false, "required": ["hostPort", "containerPort"], "properties": {"hostIp": {"type": "string", "format": "ipv4"}, "hostPort": {"type": "integer", "minimum": 1, "maximum": 65535}, "containerPort": {"type": "integer", "minimum": 1, "maximum": 65535}, "protocol": {"enum": ["tcp", "udp"]}}}},
         "userNamespace": {"type": "boolean"},
         "noNewPrivileges": {"type": "boolean"},
-        "seccompProfile": {"enum": ["", "baseline"]},
+        "seccompProfile": {"enum": ["", "baseline", "custom"]},
+        "seccompPolicy": {
+          "type": "object",
+          "required": ["version", "defaultAction", "syscalls"],
+          "additionalProperties": false,
+          "properties": {
+            "version": {"const": 1},
+            "architectures": {"type": "array", "maxItems": 2, "uniqueItems": true, "items": {"enum": ["amd64", "arm64"]}},
+            "defaultAction": {"enum": ["allow", "errno", "kill"]},
+            "syscalls": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "required": ["names", "action"],
+                "additionalProperties": false,
+                "properties": {
+                  "names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_]*$"}},
+                  "action": {"enum": ["allow", "errno", "kill"]},
+                  "args": {
+                    "type": "array",
+                    "maxItems": 6,
+                    "items": {
+                      "type": "object",
+                      "required": ["index", "op", "value"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "index": {"type": "integer", "minimum": 0, "maximum": 5},
+                        "op": {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "masked_eq"]},
+                        "value": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                        "mask": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "dropCapabilities": {"type": "array", "items": {"type": "string"}}
       }
     }
