@@ -53,6 +53,7 @@ func Doctor() []Diagnostic {
 	checks = append(checks, userNamespaceDiagnostics()...)
 	checks = append(checks, landlockDiagnostics()...)
 	checks = append(checks, lsmDiagnostics()...)
+	checks = append(checks, capabilityStateDiagnostics()...)
 	checks = append(checks, cgroupDiagnostics()...)
 	checks = append(checks, Diagnostic{
 		Name:   "Security boundary",
