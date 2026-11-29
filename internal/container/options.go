@@ -49,6 +49,7 @@ type Options struct {
 	RootFS              string             `json:"rootfs,omitempty"`
 	OverlayDir          string             `json:"overlayDir,omitempty"`
 	ReadOnlyRootFS      bool               `json:"readOnlyRootfs,omitempty"`
+	Landlock            bool               `json:"landlock,omitempty"`
 	MountProc           bool               `json:"mountProc,omitempty"`
 	BindMounts          []BindMount        `json:"bindMounts,omitempty"`
 	TmpfsMounts         []TmpfsMount       `json:"tmpfsMounts,omitempty"`
@@ -430,7 +431,7 @@ func (o Options) Validate() error {
 		}
 		normalizedPorts = append(normalizedPorts, normalized)
 	}
-	needsRootFS := o.ReadOnlyRootFS || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || o.OverlayDir != ""
+	needsRootFS := o.ReadOnlyRootFS || o.Landlock || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || o.OverlayDir != ""
 	if needsRootFS && o.RootFS == "" {
 		return fmt.Errorf("--rootfs is required with rootfs, bind, tmpfs, or proc mount options")
 	}
@@ -438,6 +439,9 @@ func (o Options) Validate() error {
 		if !filepath.IsAbs(o.RootFS) || filepath.Clean(o.RootFS) == "/" {
 			return fmt.Errorf("rootfs must be an absolute directory other than the host root /")
 		}
+	}
+	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
+		return fmt.Errorf("Landlock read-only policy requires --rootfs and --read-only-rootfs")
 	}
 	if o.OverlayDir != "" {
 		if !filepath.IsAbs(o.OverlayDir) || filepath.Clean(o.OverlayDir) == "/" {
