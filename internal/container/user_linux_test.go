@@ -116,39 +116,23 @@ func TestOptionsValidateContainerUserSpecAndUserNamespaceMapping(t *testing.T) {
 			t.Errorf("Options{User:%q}.Validate() succeeded", spec)
 		}
 	}
-	for _, spec := range []string{"", "root", "0", "root:root", "0:0", ":0"} {
+	for _, spec := range []string{"", "root", "0", "root:root", "0:0", ":0", "1000:1000", "alice:users"} {
 		if err := (Options{User: spec, UserNamespace: true}).Validate(); err != nil {
-			t.Errorf("root user spec %q rejected in user namespace: %v", spec, err)
+			t.Errorf("valid user spec %q rejected in user namespace: %v", spec, err)
 		}
 	}
-	if err := (Options{User: "1000:1000", UserNamespace: true}).Validate(); err == nil {
-		t.Fatal("non-root user was accepted by the single-ID user namespace mapping")
-	}
 }
 
-func TestPrepareExecUserRejectsNonRootInSingleIDUserNamespace(t *testing.T) {
-	_, _, err := PrepareExecUser("40000:40000", true)
-	if err == nil {
-		t.Fatal("non-root exec identity was accepted in a single-ID user namespace")
+func TestVerifyUserNamespaceIdentityMapsRequiresBothIDs(t *testing.T) {
+	uidMap := []byte("0 1000 1\\n1 100000 65536\\n")
+	gidMap := []byte("0 1000 1\\n1 200000 65536\\n")
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 2000, 3000); err != nil {
+		t.Fatalf("mapped non-root identity rejected: %v", err)
 	}
-}
-
-func TestPrepareExecUserAllowsRootInSingleIDUserNamespace(t *testing.T) {
-	t.Setenv("HOME", "/")
-	finish, preserveSetUID, err := PrepareExecUser("0:0", true)
-	if err != nil {
-		t.Fatal(err)
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 70000, 3000); err == nil {
+		t.Fatal("unmapped UID was accepted")
 	}
-	if preserveSetUID {
-		t.Fatal("root user switch should not need to preserve CAP_SETUID")
-	}
-	if finish == nil {
-		t.Fatal("root user preparation returned no completion function")
-	}
-	if err := finish(); err != nil {
-		t.Fatal(err)
-	}
-	if got := os.Getenv("HOME"); got != "/root" {
-		t.Fatalf("HOME=%q, want /root", got)
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 2000, 70000); err == nil {
+		t.Fatal("unmapped GID was accepted")
 	}
 }
