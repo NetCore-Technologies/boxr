@@ -24,6 +24,10 @@ func RunWithSecrets(command string, args []string, options Options, sources []Se
 	return fmt.Errorf("container isolation and descriptor-backed secrets require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 
+func ValidateSecretSources(mounts []SecretMount, sources []SecretSource) error {
+	return fmt.Errorf("descriptor-backed secrets require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
 // Init is unreachable on unsupported platforms; it exists to keep the shared
 // command entrypoint buildable for cross-platform help and version binaries.
 func Init(args []string) error {
