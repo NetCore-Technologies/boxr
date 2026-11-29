@@ -3970,8 +3970,7 @@ func TestDockerCreateSecretsPersistsNamesAndStartsWithSealedDescriptors(t *testi
 	if start.Code != http.StatusNoContent {
 		t.Fatalf("secret start status=%d body=%s", start.Code, start.Body.String())
 	}
-	if !called || !strings.Contains(strings.Join(capturedArgs, "
-"), "--internal-secret-fds") {
+	if !called || !slices.Contains(capturedArgs, "--internal-secret-fds") {
 		t.Fatalf("secret start did not use inherited sealed descriptors: called=%v args=%v", called, capturedArgs)
 	}
 	for _, argument := range capturedArgs {
