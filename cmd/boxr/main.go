@@ -503,6 +503,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.RootFS, "rootfs", opts.RootFS, "directory to use as the container root filesystem")
 	flags.StringVar(&opts.OverlayDir, "overlay-dir", opts.OverlayDir, "persistent OverlayFS upper/work storage (requires --rootfs)")
 	flags.BoolVar(&opts.ReadOnlyRootFS, "read-only-rootfs", opts.ReadOnlyRootFS, "remount the root filesystem read-only")
+	flags.BoolVar(&opts.Landlock, "landlock", opts.Landlock, "enforce a Landlock write policy (requires --rootfs --read-only-rootfs)")
 	flags.BoolVar(&opts.MountProc, "mount-proc", opts.MountProc, "mount a fresh proc filesystem inside rootfs")
 	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw][:idmap] (idmap requires --userns; repeatable)")
 	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw][:idmap] (idmap requires --userns)")
@@ -1060,6 +1061,7 @@ type runPlan struct {
 	WorkingDirectory       string                  `json:"workingDirectory,omitempty"`
 	RootFSConfigured       bool                    `json:"rootfsConfigured"`
 	OverlayConfigured      bool                    `json:"overlayConfigured"`
+	Landlock               bool                    `json:"landlock"`
 	NetworkMode            string                  `json:"networkMode"`
 	NetworkName            string                  `json:"networkName,omitempty"`
 	PublishedPorts         []container.PortMapping `json:"publishedPorts,omitempty"`
@@ -1125,7 +1127,7 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 	sort.Strings(envKeys)
 	plan := runPlan{
 		Mode: "dry-run", Command: command[0], ArgumentCount: len(command) - 1,
-		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "",
+		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "", Landlock: opts.Landlock,
 		NetworkMode: func() string {
 			if opts.NetworkMode == "" {
 				return "host"
@@ -2350,6 +2352,7 @@ Run options:
   --rootfs PATH     use a root filesystem directory (Linux, privileged)
   --overlay-dir PATH keep writes in a persistent OverlayFS layer (requires --rootfs)
   --read-only-rootfs make the selected root filesystem read-only
+  --landlock        additionally restrict writes to writable bind/tmpfs mounts (requires --read-only-rootfs)
   --mount-proc      mount a new proc filesystem inside rootfs
   --mount SRC:DST[:ro|rw][:idmap] bind mount a host path; idmap requires --userns
   --volume NAME:DST[:ro|rw][:idmap] bind mount a named volume
