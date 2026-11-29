@@ -67,7 +67,7 @@ The default API version advertised is `1.45` (minimum `1.24`). Implemented endpo
 | POST | `/containers/{id}/resize` | Resize an active container TTY using validated positive height (`h`) and width (`w`) values |
 | GET | `/containers/{id}/stats` | cgroup v2 CPU, memory and PID samples (snapshot or stream) |
 | GET | `/containers/{id}/top` | Container process table with PID/UID namespace translation and bounded `/proc` traversal |
-| POST | `/containers/create` | Create a container from a verified local image; Docker `Config.Tty` launches it under a controlling PTY with merged output; `HostConfig.Binds` and a strict `HostConfig.Mounts` subset support existing host paths, pre-created Boxr volumes and basic tmpfs mounts; `HostConfig.ShmSize` creates a private `/dev/shm` tmpfs (maximum 1 GiB); `HostConfig.SecurityOpt` supports only `apparmor=PROFILE` and `no-new-privileges=true|false` |
+| POST | `/containers/create` | Create a container from a verified local image; Docker `Config.Tty` launches it under a controlling PTY with merged output; `HostConfig.Binds` and a strict `HostConfig.Mounts` subset support existing host paths, pre-created Boxr volumes and basic tmpfs mounts; `HostConfig.ShmSize` creates a private `/dev/shm` tmpfs (maximum 1 GiB); `HostConfig.SecurityOpt` supports only `apparmor=PROFILE` and `no-new-privileges=true|false`; Boxr extension `HostConfig.Secrets` accepts private file-backed secrets by name and absolute source path |
 | POST | `/containers/{id}/start` | Start a created container or restart an exited/failed container through the native detached supervisor |
 | POST | `/containers/{id}/wait` | Wait for `not-running`, the next exit after the request (`next-exit`), or container removal (`removed`), returning the final persisted exit status |
 | POST | `/containers/{id}/rename` | Rename a container while preserving its ID and rejecting duplicate names |
@@ -122,3 +122,31 @@ Boxr exposes a secure local control socket and a deliberately strict compatibili
 
 
 Container healthcheck configuration is inherited from image metadata unless overridden by create-request `Healthcheck`. Running probes update the bounded five-entry `State.Health.Log`, status, and failing streak. Probe scheduling is suspended while the cgroup is paused; probes overlapping a pause/unpause interval are discarded rather than counted as health failures.
+
+
+## Boxr file-backed secret extension
+
+Boxr provides a deliberately Boxr-specific extension on `POST /containers/create`; this is **not** a standard Docker Engine `HostConfig.Secrets` field:
+
+```json
+{
+  "Image": "registry.example/team/api:1.0",
+  "HostConfig": {
+    "Secrets": [
+      {
+        "Name": "db-password",
+        "Source": "/etc/boxr-secrets/db-password"
+      }
+    ]
+  }
+}
+```
+
+The name is a validated secret filename and `Source` must be a clean absolute host path. The source must be a regular non-symlink file with no group/other permission bits (mode `0600` or stricter). Boxr applies the native secret limits: at most 32 files, 1 MiB per file and 4 MiB combined. Duplicate names, invalid paths, missing files, symlinks, permissive modes and unknown HostConfig fields are rejected before the container is created.
+
+During create, Boxr snapshots each source into a fully sealed Linux memfd. Only the secret name is stored in the container record and owner-only Engine config; source paths and values are never written to those files. Inspect returns names and the in-container `/run/secrets/NAME` destination, not the host source. The Engine API server retains the sealed descriptors in memory and passes them to its detached runtime when `/containers/{id}/start` or `/containers/{id}/restart` is requested. The workload receives a private read-only tmpfs containing mode-`0400` files owned by its configured user (root when no user is configured).
+
+The descriptor cache is intentionally volatile. If the daemon restarts before the container is started or restarted, the source descriptors no longer exist; the API returns HTTP 409 and asks the operator to recreate the container and submit `HostConfig.Secrets` again. It does not fall back to the persisted host path or start the container without the requested secret. Deleting or pruning a container closes its cached descriptors; daemon shutdown closes all remaining descriptors.
+
+This extension supports file-backed host sources only. It does not implement Docker Swarm secrets, encrypted cluster distribution, external secret managers, templated environment secrets, arbitrary ownership/mode/target settings or Compose config objects. Prefer the native Boxr CLI or Compose secret support for their respective workflows.
+
