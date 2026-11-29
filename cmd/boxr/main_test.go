@@ -4751,3 +4751,86 @@ func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
 		t.Fatalf("mismatched secret source names were accepted: %v", err)
 	}
 }
+
+
+func TestRunAdmissionPolicyDeniesBeforeStateCreationAndRedactsDryRun(t *testing.T) {
+	directory := t.TempDir()
+	policyPath := filepath.Join(directory, "admission.json")
+	allowed := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-root-workloads", "action": "allow", "users": ["0"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(allowed), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	code := run([]string{
+		"run", "--dry-run", "--admission-policy", policyPath, "--", "/bin/true",
+	}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("allowed admission dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		Admission container.AdmissionDecision `json:"admission"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode admission dry-run: %v (%s)", err, output.String())
+	}
+	if !plan.Admission.Allowed || plan.Admission.MatchedRule != "allow-root-workloads" ||
+		plan.Admission.PolicyVersion != 1 || !strings.HasPrefix(plan.Admission.PolicyDigest, "sha256:") {
+		t.Fatalf("admission dry-run decision = %#v", plan.Admission)
+	}
+	if strings.Contains(output.String(), policyPath) {
+		t.Fatalf("dry-run exposed host admission policy path: %s", output.String())
+	}
+
+	denied := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-only-service-user", "action": "allow", "users": ["1000:1000"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(denied), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"run", "--admission-policy", policyPath, "--", "/bin/true",
+	}, &output, &stderr)
+	if code == 0 || !strings.Contains(stderr.String(), "admission denied") {
+		t.Fatalf("default-deny policy returned %d, stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), policyPath) {
+		t.Fatalf("admission denial exposed policy path: %s", stderr.String())
+	}
+}
+
+func TestRunUsesHostAdmissionPolicyEnvironment(t *testing.T) {
+	policyPath := filepath.Join(t.TempDir(), "host-admission.json")
+	policy := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-root", "action": "allow", "users": ["0"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOXR_ADMISSION_POLICY", policyPath)
+
+	var output, stderr bytes.Buffer
+	code := run([]string{"run", "--dry-run", "--", "/bin/true"}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("host admission policy dry-run returned %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(output.String(), "allow-root") || strings.Contains(output.String(), policyPath) {
+		t.Fatalf("host policy result was missing or host path leaked: %s", output.String())
+	}
+}
