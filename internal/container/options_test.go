@@ -549,7 +549,6 @@ func TestNormalizeHealthcheckRejectsInvalidAndUnboundedConfig(t *testing.T) {
 	}
 }
 
-
 func TestOptionsValidateLSMExecutionLabels(t *testing.T) {
 	valid := Options{
 		AppArmorProfile: "container-default",
