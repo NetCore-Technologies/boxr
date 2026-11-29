@@ -275,3 +275,27 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 		}
 	}
 }
+
+
+func TestConfigLoadsLSMExecutionLabels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lsm-run.json")
+	data := []byte(`{
+  "version": 1,
+  "command": ["/bin/true"],
+  "options": {
+    "appArmorProfile": "container-default",
+    "selinuxLabel": "system_u:system_r:container_t:s0:c123,c456"
+  }
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() rejected supported LSM options: %v", err)
+	}
+	if loaded.Options.AppArmorProfile != "container-default" ||
+		loaded.Options.SELinuxLabel != "system_u:system_r:container_t:s0:c123,c456" {
+		t.Fatalf("loaded LSM options = %#v", loaded.Options)
+	}
+}
