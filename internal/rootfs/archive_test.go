@@ -174,6 +174,48 @@ func TestPackRejectsDestinationInsideRootfs(t *testing.T) {
 	}
 }
 
+func TestPackRejectsDestinationThroughSymlinkedPaths(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	rootAlias := filepath.Join(parent, "root-alias")
+	if err := os.Symlink(root, rootAlias); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		source      string
+		destination string
+	}{
+		{
+			name:        "destination parent resolves into rootfs",
+			source:      root,
+			destination: filepath.Join(rootAlias, "through-destination-link.tar.gz"),
+		},
+		{
+			name:        "source resolves into destination tree",
+			source:      rootAlias,
+			destination: filepath.Join(root, "through-source-link.tar.gz"),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := PackTarGz(test.source, test.destination); err == nil {
+				t.Fatal("archive destination resolving inside the rootfs was accepted")
+			}
+			archivePath := filepath.Join(root, filepath.Base(test.destination))
+			if _, err := os.Lstat(archivePath); !os.IsNotExist(err) {
+				t.Fatalf("rejected archive destination was created inside the rootfs: %v", err)
+			}
+		})
+	}
+}
+
 type tarEntry struct {
 	name string
 	kind byte
