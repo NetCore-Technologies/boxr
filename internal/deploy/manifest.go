@@ -88,6 +88,9 @@ type ServicePlan struct {
 	NetworkMode              string                  `json:"networkMode"`
 	SecurityProfile          string                  `json:"securityProfile,omitempty"`
 	ResourceProfile          string                  `json:"resourceProfile,omitempty"`
+	AppArmorProfileConfigured bool                    `json:"appArmorProfileConfigured,omitempty"`
+	SELinuxLabelConfigured    bool                    `json:"selinuxLabelConfigured,omitempty"`
+	NoNewPrivileges           bool                    `json:"noNewPrivileges,omitempty"`
 	RootFSConfigured         bool                    `json:"rootfsConfigured"`
 	ReadOnlyRootFS           bool                    `json:"readOnlyRootfs"`
 	MemoryLimitBytes         int64                   `json:"memoryLimitBytes,omitempty"`
@@ -565,6 +568,9 @@ func buildPlan(file File) (Plan, error) {
 			NetworkMode:              networkMode,
 			SecurityProfile:          service.Options.SecurityProfile,
 			ResourceProfile:          service.Options.ResourceProfile,
+			AppArmorProfileConfigured: service.Options.AppArmorProfile != "",
+			SELinuxLabelConfigured:    service.Options.SELinuxLabel != "",
+			NoNewPrivileges:           service.Options.NoNewPrivileges,
 			RootFSConfigured:         service.Options.RootFS != "",
 			ReadOnlyRootFS:           service.Options.ReadOnlyRootFS,
 			MemoryLimitBytes:         service.Options.MemoryLimitBytes,
