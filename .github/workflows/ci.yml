@@ -55,53 +55,9 @@ jobs:
 
       - name: Landlock filesystem confinement integration
         if: matrix.go-version == '1.27.x'
-        run: go test -race ./internal/container -run='^TestLandlockReadOnlyRootFSConfinesWritesAndPaths
-        if: matrix.go-version == '1.27.x'
-        run: |
-          go test ./internal/rootfs -fuzz=FuzzCleanArchiveName -fuzztime=5s
-          go test ./internal/image -fuzz=FuzzCleanDockerArchivePath -fuzztime=5s
-          go test ./internal/container -fuzz=FuzzParseSubIDRanges -fuzztime=5s
+        run: go test -race ./internal/container -run='^TestLandlockReadOnlyRootFSConfinesWritesAndPaths$' -count=1
 
-  cross-build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version: "1.27.4"
-          cache: true
-
-      - name: Cross-compile CLI
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: |
-          mkdir -p dist
-          output="dist/boxr-${GOOS}-${GOARCH}"
-          if [ "$GOOS" = windows ]; then output="${output}.exe"; fi
-          go build -trimpath -ldflags "-s -w -X main.commit=${GITHUB_SHA}" -o "$output" ./cmd/boxr
- -count=1
-
-      - name: Fuzz archive path validators
+      - name: Fuzz archive and namespace parsers
         if: matrix.go-version == '1.27.x'
         run: |
           go test ./internal/rootfs -fuzz=FuzzCleanArchiveName -fuzztime=5s
