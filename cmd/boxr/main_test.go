@@ -3509,6 +3509,7 @@ func TestDeferImageServiceBindMountsUsesRunFlagsAfterImageUnpack(t *testing.T) {
 		BindMounts: []container.BindMount{
 			{Source: "/srv/boxr/data", Target: "/var/lib/app", ReadOnly: true},
 			{Source: "/srv/boxr/config", Target: "/etc/app"},
+			{Source: "/srv/boxr/shared", Target: "/var/lib/shared", ReadOnly: true, IDMapped: true},
 		},
 	}
 	args, err := deferImageServiceBindMounts("example:latest", &options)
@@ -3518,6 +3519,7 @@ func TestDeferImageServiceBindMountsUsesRunFlagsAfterImageUnpack(t *testing.T) {
 	want := []string{
 		"--mount", "/srv/boxr/data:/var/lib/app:ro",
 		"--mount", "/srv/boxr/config:/etc/app:rw",
+		"--mount", "/srv/boxr/shared:/var/lib/shared:ro:idmap",
 	}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("deferred mount args = %#v, want %#v", args, want)
