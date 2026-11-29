@@ -1844,12 +1844,12 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 	mounts := make([]map[string]any, 0, len(record.Options.BindMounts)+len(record.Options.TmpfsMounts))
 	for _, secret := range record.Options.SecretMounts {
 		mounts = append(mounts, map[string]any{
-			"Type": "secret",
-			"Name": secret.Name,
-			"Source": "",
+			"Type":        "secret",
+			"Name":        secret.Name,
+			"Source":      "",
 			"Destination": filepath.Join("/run/secrets", secret.Name),
-			"Mode": "0400",
-			"RW": false,
+			"Mode":        "0400",
+			"RW":          false,
 		})
 	}
 	for _, mount := range record.Options.BindMounts {
