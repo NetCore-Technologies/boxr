@@ -4552,7 +4552,6 @@ func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
 	}
 }
 
-
 func TestRunDryRunIncludesExplicitLSMTransitions(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("LSM execution labels are Linux-specific")
