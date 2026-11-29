@@ -367,7 +367,7 @@ func createFlagTakesValue(name string) bool {
 		"--hostname", "--memory", "--memory-high", "--memory-low", "--memory-min", "--memory-swap",
 		"--cpus", "--cpu-weight", "--io-weight", "--pids-limit", "--workdir", "--rootfs",
 		"--overlay-dir", "--mount", "--volume", "--tmpfs", "--network", "--network-name",
-		"--publish", "--seccomp-profile", "--security-profile", "--resource-profile", "--cap-drop",
+		"--publish", "--seccomp-profile", "--seccomp-policy-file", "--security-profile", "--resource-profile", "--cap-drop",
 		"--env", "--env-file", "--label":
 		return true
 	default:
@@ -399,12 +399,49 @@ func resolveImageCommand(imageEntrypoint, imageCommand []string, entrypointOverr
 	return command
 }
 
+func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, '\\x00') {
+		return nil, fmt.Errorf("policy file path is empty or contains a NUL byte")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect policy file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("policy file must be a regular non-symlink file")
+	}
+	if info.Size() <= 0 || info.Size() > container.MaxSeccompPolicyBytes {
+		return nil, fmt.Errorf("policy file must be between 1 and %d bytes", container.MaxSeccompPolicyBytes)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open policy file: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect opened policy file: %w", err)
+	}
+	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return nil, fmt.Errorf("policy file changed or is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, container.MaxSeccompPolicyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read policy file: %w", err)
+	}
+	if len(data) > container.MaxSeccompPolicyBytes {
+		return nil, fmt.Errorf("policy file exceeds %d bytes", container.MaxSeccompPolicyBytes)
+	}
+	return container.DecodeSeccompPolicy(data)
+}
+
 func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) int {
 	var detached bool
 	var opts container.Options
 	var memory, memoryHigh, memoryLow, memoryMin, memorySwap string
 	var restartDelay time.Duration
 	var configPath string
+	var seccompPolicyFile string
 	var imageReference string
 	var configCommand []string
 	var configEntrypoint *[]string
@@ -514,7 +551,8 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.Var(&publish, "p", "alias for --publish (repeatable)")
 	flags.BoolVar(&opts.UserNamespace, "userns", opts.UserNamespace, "enable a private user namespace with subordinate UID/GID ranges from /etc/subuid and /etc/subgid")
 	flags.BoolVar(&opts.NoNewPrivileges, "no-new-privileges", opts.NoNewPrivileges, "prevent execve from gaining additional privileges")
-	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "built-in syscall filter profile: baseline")
+	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "syscall filter profile: baseline or custom")
+	flags.StringVar(&seccompPolicyFile, "seccomp-policy-file", "", "load a strict versioned JSON seccomp policy and select custom profile")
 	flags.StringVar(&opts.SecurityProfile, "security-profile", opts.SecurityProfile, "mandatory security preset: default, baseline, restricted, or untrusted")
 	flags.StringVar(&opts.ResourceProfile, "resource-profile", opts.ResourceProfile, "resource defaults: default, micro, small, medium, or large")
 	flags.Var(&capDrop, "cap-drop", "drop a Linux capability by name or ALL (repeatable)")
@@ -544,6 +582,20 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		flags.Usage()
 		return 2
 	}
+	if seccompPolicyFile != "" {
+		if opts.SeccompProfile != "" && opts.SeccompProfile != "custom" {
+			fmt.Fprintln(stderr, "boxr run: --seccomp-policy-file requires --seccomp-profile=custom")
+			return 2
+		}
+		policy, err := loadSeccompPolicyFile(seccompPolicyFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "boxr run: seccomp policy: %v\n", err)
+			return 2
+		}
+		opts.SeccompProfile = "custom"
+		opts.SeccompPolicy = policy
+	}
+
 	if existingID != "" {
 		if !detached || dryRun {
 			fmt.Fprintln(stderr, "boxr run: internal existing-ID mode requires --detach and cannot use --dry-run")
