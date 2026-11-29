@@ -1279,6 +1279,66 @@ func TestInfoJSON(t *testing.T) {
 	}
 }
 
+func TestRunDryRunValidatesAndRedactsDescriptorBackedSecrets(t *testing.T) {
+	rootfs := t.TempDir()
+	secretPath := filepath.Join(t.TempDir(), "database-password")
+	const secretValue = "never-print-this-secret-value"
+	if err := os.WriteFile(secretPath, []byte(secretValue), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	args := []string{
+		"run", "--dry-run",
+		"--rootfs", rootfs,
+		"--secret", "db-password=" + secretPath,
+		"--", "/bin/true",
+	}
+	if code := run(args, &output, &stderr); code != 0 {
+		t.Fatalf("secret dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		SecretCount int      `json:"secretCount"`
+		SecretNames []string `json:"secretNames"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode secret dry-run plan: %v (%s)", err, output.String())
+	}
+	if plan.SecretCount != 1 || !reflect.DeepEqual(plan.SecretNames, []string{"db-password"}) {
+		t.Fatalf("secret plan metadata = %#v", plan)
+	}
+	for _, sensitive := range []string{secretValue, secretPath} {
+		if strings.Contains(output.String(), sensitive) {
+			t.Errorf("dry-run output exposed secret data or its host source path: %q", sensitive)
+		}
+	}
+
+	loosePath := filepath.Join(t.TempDir(), "loose-secret")
+	if err := os.WriteFile(loosePath, []byte("private"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	args[5] = "db-password=" + loosePath
+	if code := run(args, &output, &stderr); code == 0 {
+		t.Fatalf("dry-run accepted a secret source readable by group/other: %s", output.String())
+	}
+	if strings.Contains(stderr.String(), "private") || strings.Contains(output.String(), "private") {
+		t.Fatal("secret value appeared in validation output")
+	}
+}
+
+func TestRunRejectsSecretCreationForStoppedContainer(t *testing.T) {
+	var output, stderr bytes.Buffer
+	code := run([]string{"create", "--secret", "db-password=/tmp/secret", "--", "/bin/true"}, &output, &stderr)
+	if code == 0 {
+		t.Fatalf("create accepted descriptor-backed secret: %s", output.String())
+	}
+	if !strings.Contains(stderr.String(), "descriptor-backed secrets are supplied at run time") {
+		t.Fatalf("create secret rejection = %q", stderr.String())
+	}
+}
+
 func TestFeaturesCommandJSONInventory(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{"features", "--json"}, &out, &errOut); code != 0 {
