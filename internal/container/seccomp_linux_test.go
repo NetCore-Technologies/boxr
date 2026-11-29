@@ -5,6 +5,7 @@ package container
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -103,17 +104,17 @@ func seccompArchitectureAndDenylistArch() uint32 {
 func TestSeccompCustomPolicySubprocess(t *testing.T) {
 	if os.Getenv("BOXR_TEST_CUSTOM_SECCOMP_CHILD") == "1" {
 		runtime.LockOSThread()
-		policy := &SeccompPolicy{
-			Version:       1,
-			DefaultAction: "allow",
-			Syscalls: []SeccompSyscallRule{{
-				Names:  []string{"socket"},
-				Action: "errno",
-				Args:   []SeccompArgRule{{Index: 0, Op: "eq", Value: uint32(syscall.AF_INET)}},
-			}},
+		policyPath := filepath.Join("..", "..", "examples", "seccomp", "block-ipv4-sockets.json")
+		policyData, err := os.ReadFile(policyPath)
+		if err != nil {
+			t.Fatalf("read checked-in custom seccomp example: %v", err)
+		}
+		policy, err := DecodeSeccompPolicy(policyData)
+		if err != nil {
+			t.Fatalf("decode checked-in custom seccomp example: %v", err)
 		}
 		if err := applySeccompOptions(Options{SeccompProfile: "custom", SeccompPolicy: policy}); err != nil {
-			t.Fatalf("apply custom seccomp: %v", err)
+			t.Fatalf("apply checked-in custom seccomp example: %v", err)
 		}
 		_, _, deniedSocketErr := syscall.RawSyscall(syscall.SYS_SOCKET, uintptr(syscall.AF_INET), uintptr(syscall.SOCK_STREAM), 0)
 		if deniedSocketErr != syscall.EPERM {
