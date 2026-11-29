@@ -1072,8 +1072,9 @@ type runPlan struct {
 	CPUWeight            int                     `json:"cpuWeight,omitempty"`
 	IOWeight             int                     `json:"ioWeight,omitempty"`
 	PIDsLimit            int64                   `json:"pidsLimit,omitempty"`
-	BindMountCount       int                     `json:"bindMountCount"`
-	TmpfsMountCount      int                     `json:"tmpfsMountCount"`
+	BindMountCount          int                     `json:"bindMountCount"`
+	IDMappedBindMountCount int                     `json:"idMappedBindMountCount"`
+	TmpfsMountCount         int                     `json:"tmpfsMountCount"`
 	EnvironmentKeys      []string                `json:"environmentKeys"`
 	EnvironmentValues    string                  `json:"environmentValues"`
 	LabelKeys            []string                `json:"labelKeys"`
@@ -1092,6 +1093,16 @@ func restartPolicyName(value string) string {
 		return "no"
 	}
 	return value
+}
+
+func countIDMappedBindMounts(mounts []container.BindMount) int {
+	count := 0
+	for _, mount := range mounts {
+		if mount.IDMapped {
+			count++
+		}
+	}
+	return count
 }
 
 func buildRunPlan(command []string, opts container.Options) runPlan {
@@ -1123,6 +1134,7 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 		}(), NetworkName: opts.NetworkName, PublishedPorts: normalizePublishedPorts(opts.PublishedPorts), RestartPolicy: restartPolicyName(opts.RestartPolicy), RestartMaxRetries: opts.RestartMaxRetries, RestartDelayMS: opts.RestartDelayMS, MemoryLimitBytes: opts.MemoryLimitBytes,
 		MemoryHighBytes: opts.MemoryHighBytes, CPUs: opts.CPUs, CPUWeight: opts.CPUWeight,
 		IOWeight: opts.IOWeight, PIDsLimit: opts.PidsLimit, BindMountCount: len(opts.BindMounts),
+		IDMappedBindMountCount: countIDMappedBindMounts(opts.BindMounts),
 		TmpfsMountCount: len(opts.TmpfsMounts), EnvironmentKeys: envKeys, EnvironmentValues: "redacted",
 		LabelKeys: labelKeys, LabelValues: "redacted", DropCapabilityCount: len(opts.DropCapabilities),
 		UserNamespace: opts.UserNamespace, NoNewPrivileges: opts.NoNewPrivileges,
