@@ -108,7 +108,6 @@ func TestDoctorIncludesPlatformAndSecurityChecks(t *testing.T) {
 	}
 }
 
-
 func TestLSMDiagnosticsAtReportsEnabledSecurityModules(t *testing.T) {
 	root := t.TempDir()
 	lsmPath := filepath.Join(root, "lsm")
