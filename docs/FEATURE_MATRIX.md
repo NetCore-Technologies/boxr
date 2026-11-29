@@ -55,8 +55,8 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 046. private network namespace
 047. loopback interface activation
 048. host networking mode
-049. user namespace UID mapping
-050. user namespace GID mapping
+049. user namespace UID mapping includes the invoking UID plus every authorized non-overlapping subordinate UID range from /etc/subuid
+050. user namespace GID mapping includes the invoking GID plus every authorized non-overlapping subordinate GID range from /etc/subgid, with setgroups denied for unprivileged mapping
 051. capability name parser
 052. drop selected Linux capabilities
 053. drop all Linux capabilities
