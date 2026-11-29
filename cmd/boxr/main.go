@@ -559,6 +559,8 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "syscall filter profile: baseline or custom")
 	flags.StringVar(&seccompPolicyFile, "seccomp-policy-file", "", "load a strict versioned JSON seccomp policy and select custom profile")
 	flags.StringVar(&opts.SecurityProfile, "security-profile", opts.SecurityProfile, "mandatory security preset: default, baseline, restricted, or untrusted")
+	flags.StringVar(&opts.AppArmorProfile, "apparmor-profile", opts.AppArmorProfile, "transition the workload into an already-loaded AppArmor profile at exec")
+	flags.StringVar(&opts.SELinuxLabel, "selinux-label", opts.SELinuxLabel, "set the workload SELinux execution context (USER:ROLE:TYPE:LEVEL)")
 	flags.StringVar(&opts.ResourceProfile, "resource-profile", opts.ResourceProfile, "resource defaults: default, micro, small, medium, or large")
 	flags.Var(&capDrop, "cap-drop", "drop a Linux capability by name or ALL (repeatable)")
 	flags.Var(&env, "env", "environment assignment (repeatable, KEY=VALUE)")
@@ -1120,6 +1122,8 @@ type runPlan struct {
 	RootFSConfigured       bool                    `json:"rootfsConfigured"`
 	OverlayConfigured      bool                    `json:"overlayConfigured"`
 	Landlock               bool                    `json:"landlock"`
+	AppArmorProfile        string                  `json:"appArmorProfile,omitempty"`
+	SELinuxLabel           string                  `json:"selinuxLabel,omitempty"`
 	NetworkMode            string                  `json:"networkMode"`
 	NetworkName            string                  `json:"networkName,omitempty"`
 	PublishedPorts         []container.PortMapping `json:"publishedPorts,omitempty"`
@@ -1185,7 +1189,7 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 	sort.Strings(envKeys)
 	plan := runPlan{
 		Mode: "dry-run", Command: command[0], ArgumentCount: len(command) - 1,
-		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "", Landlock: opts.Landlock,
+		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "", Landlock: opts.Landlock, AppArmorProfile: opts.AppArmorProfile, SELinuxLabel: opts.SELinuxLabel,
 		NetworkMode: func() string {
 			if opts.NetworkMode == "" {
 				return "host"
@@ -3944,6 +3948,9 @@ var implementedFeatures = []string{
 	"Dockerfile COPY --chown applies validated numeric UID:GID ownership to copied files directories and symlinks without following links",
 	"Docker bridge network discovery maps container IDs names and endpoint aliases into private managed /etc/hosts files refreshed in place on attach and detach",
 	"versioned custom seccomp profiles with argument-aware filters and strict schema validation",
+	"AppArmor host LSM enabled-state diagnostics",
+	"SELinux host enforcing and permissive diagnostics",
+	"per-workload AppArmor and SELinux exec-boundary security transitions",
 }
 
 func printFeatures(stdout io.Writer) {
