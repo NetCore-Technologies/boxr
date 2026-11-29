@@ -19,14 +19,14 @@ func mountIDMappedBind(source, target string, readOnly bool) error {
 	}
 	defer userNamespace.Close()
 
-	mountFD, err := unix.OpenTree(unix.AT_FDCWD, source, uint(unix.OPEN_TREE_CLONE|unix.O_CLOEXEC))
+	mountFD, err := unix.OpenTree(unix.AT_FDCWD, source, uint(unix.OPEN_TREE_CLONE|unix.O_CLOEXEC|unix.AT_RECURSIVE))
 	if err != nil {
 		return idMappedMountError("clone source mount", err)
 	}
 	defer unix.Close(mountFD)
 
 	attributes := idMappedMountAttributes(userNamespace.Fd(), readOnly)
-	if err := unix.MountSetattr(mountFD, "", unix.AT_EMPTY_PATH, attributes); err != nil {
+	if err := unix.MountSetattr(mountFD, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, attributes); err != nil {
 		return idMappedMountError("apply ownership mapping", err)
 	}
 	if err := unix.MoveMount(mountFD, "", unix.AT_FDCWD, target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
