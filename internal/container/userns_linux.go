@@ -12,8 +12,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -50,7 +50,7 @@ func resolveUserNamespaceMappings() ([]IDMapping, []IDMapping, error) {
 		return nil, nil, fmt.Errorf("resolve invoking account for subordinate ID maps: %w", err)
 	}
 	principals := map[string]struct{}{
-		account.Username: {},
+		account.Username:                        {},
 		strconv.FormatUint(uint64(hostUID), 10): {},
 	}
 
