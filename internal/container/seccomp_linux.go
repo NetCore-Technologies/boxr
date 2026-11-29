@@ -26,6 +26,13 @@ func applySeccompProfile(profile string) error {
 	if err != nil {
 		return err
 	}
+	return installSeccompFilter(program)
+}
+
+func installSeccompFilter(program []syscall.SockFilter) error {
+	if len(program) == 0 || len(program) > 4096 {
+		return fmt.Errorf("seccomp BPF program must contain between 1 and 4096 instructions")
+	}
 	if err := setNoNewPrivileges(); err != nil {
 		return err
 	}
@@ -63,4 +70,21 @@ func buildSeccompFilter(profile string) ([]syscall.SockFilter, error) {
 	return program, nil
 }
 
-func seccompProfileSupported(profile string) bool { return profile == "" || profile == "baseline" }
+func seccompProfileSupported(profile string) bool {
+	return profile == "" || profile == "baseline" || profile == "custom"
+}
+
+func applySeccompOptions(options Options) error {
+	switch options.SeccompProfile {
+	case "", "baseline":
+		return applySeccompProfile(options.SeccompProfile)
+	case "custom":
+		program, err := buildSeccompPolicyFilter(options.SeccompPolicy)
+		if err != nil {
+			return err
+		}
+		return installSeccompFilter(program)
+	default:
+		return fmt.Errorf("unsupported seccomp profile %q", options.SeccompProfile)
+	}
+}
