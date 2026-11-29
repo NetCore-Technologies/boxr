@@ -386,3 +386,22 @@ func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
 		t.Fatal("secret schema must not persist host source paths")
 	}
 }
+
+
+func TestJSONSchemaDescribesAdmissionPolicyPath(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := options.Properties["admissionPolicyPath"]; !ok {
+		t.Fatal("run configuration schema does not describe admissionPolicyPath")
+	}
+}
