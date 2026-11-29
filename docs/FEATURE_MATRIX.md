@@ -2,7 +2,7 @@
 
 The CLI exposes this same inventory through `boxr features` and `boxr features --json`. This document is generated from the feature registry and checked by the CLI test suite.
 
-**Inventory size: 939 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
+**Inventory size: 942 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
 
 
 ## Implemented capabilities
@@ -965,3 +965,6 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 938. Docker bridge network discovery maps container IDs names and endpoint aliases into private managed /etc/hosts files refreshed in place on attach and detach
 
 939. versioned custom seccomp profiles with argument-aware filters and strict schema validation
+940. AppArmor host LSM enabled-state diagnostics
+941. SELinux host enforcing and permissive diagnostics
+942. per-workload AppArmor and SELinux exec-boundary security transitions
