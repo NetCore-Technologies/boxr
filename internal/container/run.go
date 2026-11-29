@@ -406,7 +406,7 @@ func Init(args []string) error {
 		}
 	}
 	if options.SeccompProfile != "" {
-		if err := applySeccompProfile(options.SeccompProfile); err != nil {
+		if err := applySeccompOptions(options); err != nil {
 			return fmt.Errorf("apply seccomp profile %q: %w", options.SeccompProfile, err)
 		}
 	}
