@@ -107,10 +107,19 @@ func TestOptionsValidateResourceWeightsAndMountTargets(t *testing.T) {
 	if err := validIDMapped.Validate(); err != nil {
 		t.Fatalf("valid idmapped bind mount rejected: %v", err)
 	}
+	validIDMapped := Options{
+		RootFS: "/tmp/rootfs",
+		UserNamespace: true,
+		BindMounts: []BindMount{{Source: "/srv/data", Target: "/data", IDMapped: true}},
+	}
+	if err := validIDMapped.Validate(); err != nil {
+		t.Fatalf("valid idmapped bind mount rejected: %v", err)
+	}
 	invalid := []Options{
 		{CPUWeight: 10001}, {CPUWeight: -1}, {IOWeight: 10001}, {PidsLimit: -1},
 		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "relative", Target: "/data"}}},
 		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "/data", Target: "/../etc"}}},
+		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "/srv/data", Target: "/data", IDMapped: true}}},
 		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "/srv/data", Target: "/data", IDMapped: true}}},
 		{RootFS: "/tmp/rootfs", TmpfsMounts: []TmpfsMount{{Target: "relative"}}},
 		{DropCapabilities: []string{"DOES_NOT_EXIST"}},
