@@ -104,12 +104,12 @@ func TestSeccompCustomPolicySubprocess(t *testing.T) {
 	if os.Getenv("BOXR_TEST_CUSTOM_SECCOMP_CHILD") == "1" {
 		runtime.LockOSThread()
 		policy := &SeccompPolicy{
-			Version: 1,
+			Version:       1,
 			DefaultAction: "allow",
 			Syscalls: []SeccompSyscallRule{{
-				Names: []string{"socket"},
+				Names:  []string{"socket"},
 				Action: "errno",
-				Args: []SeccompArgRule{{Index: 0, Op: "eq", Value: uint32(syscall.AF_INET)}},
+				Args:   []SeccompArgRule{{Index: 0, Op: "eq", Value: uint32(syscall.AF_INET)}},
 			}},
 		}
 		if err := applySeccompOptions(Options{SeccompProfile: "custom", SeccompPolicy: policy}); err != nil {
