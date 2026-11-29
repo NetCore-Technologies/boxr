@@ -51,6 +51,7 @@ func Doctor() []Diagnostic {
 	}
 
 	checks = append(checks, userNamespaceDiagnostics()...)
+	checks = append(checks, landlockDiagnostics()...)
 	checks = append(checks, cgroupDiagnostics()...)
 	checks = append(checks, Diagnostic{
 		Name:   "Security boundary",
@@ -58,6 +59,22 @@ func Doctor() []Diagnostic {
 		Detail: "filesystem and network are shared with the host; do not run untrusted workloads",
 	})
 	return checks
+}
+
+func landlockDiagnostics() []Diagnostic {
+	version, err := landlockABIVersion()
+	if err != nil {
+		return []Diagnostic{{
+			Name:   "Landlock",
+			Status: DiagnosticWarn,
+			Detail: "kernel Landlock support is unavailable: " + err.Error(),
+		}}
+	}
+	return []Diagnostic{{
+		Name:   "Landlock",
+		Status: DiagnosticOK,
+		Detail: fmt.Sprintf("kernel Landlock ABI version %d is available for optional filesystem policies", version),
+	}}
 }
 
 func userNamespaceDiagnostics() []Diagnostic {
