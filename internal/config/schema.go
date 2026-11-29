@@ -52,6 +52,7 @@ func JSONSchema() string {
         "mountProc": {"type": "boolean"},
         "bindMounts": {"type": "array", "items": {"type": "object", "required": ["source", "target"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "readOnly": {"type": "boolean"}, "idMapped": {"type": "boolean"}}}},
         "tmpfsMounts": {"type": "array", "items": {"type": "object", "required": ["target"], "additionalProperties": false, "properties": {"target": {"type": "string"}, "sizeBytes": {"type": "integer", "minimum": 0}, "mode": {"type": "integer", "minimum": 0, "maximum": 4095}}}},
+        "secretMounts": {"type": "array", "maxItems": 32, "items": {"type": "object", "required": ["name"], "additionalProperties": false, "properties": {"name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"}}}},
         "networkMode": {"enum": ["host", "none", "bridge"]},
         "networkName": {"type": "string", "minLength": 1, "maxLength": 31, "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
         "publishedPorts": {"type": "array", "maxItems": 128, "items": {"type": "object", "additionalProperties": false, "required": ["hostPort", "containerPort"], "properties": {"hostIp": {"type": "string", "format": "ipv4"}, "hostPort": {"type": "integer", "minimum": 1, "maximum": 65535}, "containerPort": {"type": "integer", "minimum": 1, "maximum": 65535}, "protocol": {"enum": ["tcp", "udp"]}}}},
