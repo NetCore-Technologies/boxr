@@ -69,6 +69,7 @@ type composeService struct {
 	Privileged      bool      `yaml:"privileged"`
 	ReadOnly        bool      `yaml:"read_only"`
 	CapDrop         yaml.Node `yaml:"cap_drop"`
+	SecurityOpt     yaml.Node `yaml:"security_opt"`
 }
 
 // decodeCompose reads the deliberately supported Compose subset into Boxr's
@@ -243,6 +244,26 @@ func composeExternalNetworkName(key string, network composeNetwork) (string, err
 	return name, nil
 }
 
+
+func parseComposeSecurityOptions(node *yaml.Node) ([]string, error) {
+	if node.Kind == 0 {
+		return nil, nil
+	}
+	if node.Kind != yaml.SequenceNode || len(node.Content) > container.MaxSecurityOptions {
+		return nil, fmt.Errorf("security_opt must be a list with at most %d entries", container.MaxSecurityOptions)
+	}
+	values := make([]string, 0, len(node.Content))
+	for index, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" ||
+			item.Value == "" || len(item.Value) > 1024 ||
+			strings.ContainsAny(item.Value, "\x00\r\n\t") {
+			return nil, fmt.Errorf("security_opt entry %d must be a non-empty string of at most 1024 bytes", index+1)
+		}
+		values = append(values, item.Value)
+	}
+	return values, nil
+}
+
 func convertComposeService(name string, source composeService, networkNames map[string]string, networks map[string]composeNetwork, volumeNames map[string]string, baseDir string) (Service, error) {
 	var result Service
 	if source.Image == "" {
@@ -345,6 +366,10 @@ func convertComposeService(name string, source composeService, networkNames map[
 	if err != nil {
 		return result, err
 	}
+	securityOptions, err := parseComposeSecurityOptions(&source.SecurityOpt)
+	if err != nil {
+		return result, err
+	}
 	namedVolumes, bindMounts, tmpfsMounts, err := parseComposeVolumeMounts(&source.Volumes, volumeNames, baseDir)
 	if err != nil {
 		return result, err
@@ -373,6 +398,9 @@ func convertComposeService(name string, source composeService, networkNames map[
 		PidsLimit:        pidsLimit,
 		MemoryLowBytes:   memoryReservationBytes,
 		CPUWeight:        cpuWeight,
+	}
+	if err := container.ApplySecurityOptions(&options, securityOptions); err != nil {
+		return result, fmt.Errorf("security_opt: %w", err)
 	}
 	return Service{
 		Image:              source.Image,
