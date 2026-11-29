@@ -106,3 +106,62 @@ func TestIDMappedByProcMapRejectsMalformedOrOverflowingRanges(t *testing.T) {
 		}
 	}
 }
+func TestFindTrustedIDMapHelperRejectsUntrustedBinary(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "newuidmap")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if _, err := findTrustedIDMapHelper("newuidmap"); err == nil {
+		t.Fatal("non-root-owned, non-setuid helper was trusted")
+	}
+}
+
+func TestVerifyTrustedHelperDirectoriesRejectsWritableOrUserOwnedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := verifyTrustedHelperDirectories(dir); err == nil {
+		t.Fatal("user-owned temporary directory was trusted for a privileged ID map helper")
+	}
+}
+
+func FuzzParseSubIDRanges(f *testing.F) {
+	for _, seed := range []string{
+		"alice:100000:65536\n",
+		"alice:100000:65536\nalice:200000:65536\n",
+		"alice:100000:65536\nbob:200000:65536\n",
+		"alice:0:65536\n",
+		"alice:4294967295:2\n",
+		"alice:not-a-number:65536\n",
+		"alice:100000:65536\nalice:100001:65536\n",
+		"# comment\nalice:100000:65536\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		ranges, err := parseSubIDRanges([]byte(input), testPrincipals(), 1000)
+		if err != nil {
+			return
+		}
+		if len(ranges) > maxUserNamespaceMapExtents-1 {
+			t.Fatalf("accepted %d subordinate ranges, maximum is %d", len(ranges), maxUserNamespaceMapExtents-1)
+		}
+		for i, current := range ranges {
+			if current.start == 0 || current.size == 0 ||
+				uint64(current.start)+uint64(current.size) > uint64(^uint32(0))+1 ||
+				(uint64(1000) >= uint64(current.start) && uint64(1000) < uint64(current.start)+uint64(current.size)) {
+				t.Fatalf("accepted invalid subordinate range %#v from %q", current, input)
+			}
+			currentEnd := uint64(current.start) + uint64(current.size)
+			for j := 0; j < i; j++ {
+				previous := ranges[j]
+				previousStart := uint64(previous.start)
+				previousEnd := previousStart + uint64(previous.size)
+				if uint64(current.start) < previousEnd && previousStart < currentEnd {
+					t.Fatalf("accepted overlapping ranges %#v and %#v from %q", previous, current, input)
+				}
+			}
+		}
+	})
+}
+
