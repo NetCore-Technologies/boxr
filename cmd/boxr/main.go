@@ -950,7 +950,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		return writeJSON(stdout, plan, stderr, "boxr run --dry-run")
 	}
 	if detached && detachedReadyWriter == nil {
-		return runDetachedContainer(args, stdout, stderr)
+		return runDetachedContainer(args, stdout, stderr, sealedSecretFiles)
 	}
 
 	var record state.Record
@@ -1027,7 +1027,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		var cleanupTTY func()
 		var healthCancel context.CancelFunc
 		var healthDone <-chan struct{}
-		runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, container.Hooks{
+		runHooks := container.Hooks{
 			Stdin: stdinReader,
 			OnTTYReady: func(resize func(rows, columns uint16) error) error {
 				cleanupTTY, err = openEngineContainerTTYResizeBridge(record.ID, resize)
@@ -1079,7 +1079,12 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 				}
 				return stateErr
 			},
-		})
+		}
+		if internalSecretFDs {
+			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], opts, sealedSecretFiles, runHooks)
+		} else {
+			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, runHooks)
+		}
 		if cleanupStdin != nil {
 			cleanupStdin()
 		}
@@ -6398,7 +6403,7 @@ func runNetwork(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func runDetachedContainer(args []string, stdout, stderr io.Writer) int {
+func runDetachedContainer(args []string, stdout, stderr io.Writer, secretFiles []*os.File) int {
 	if runtime.GOOS != "linux" {
 		fmt.Fprintln(stderr, "boxr run --detach: detached container execution is supported on Linux only")
 		return 2
@@ -6446,10 +6451,17 @@ func runDetachedContainer(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	childArgs := append([]string{"__boxr-detached-run"}, args...)
+	extraFiles := []*os.File{writer}
+	if len(secretFiles) > 0 {
+		// fd 3 is the detached-start handshake; sealed secret descriptors move
+		// to fd 4+ in the supervisor and remain sealed across the second exec.
+		childArgs = append(childArgs, "--internal-secret-fd-base=4")
+		extraFiles = append(extraFiles, secretFiles...)
+	}
 	command := exec.Command(executable, childArgs...)
 	command.Stdout = logFile
 	command.Stderr = logFile
-	command.ExtraFiles = []*os.File{writer}
+	command.ExtraFiles = extraFiles
 	command.SysProcAttr = detachedProcessSysProcAttr()
 	if err := command.Start(); err != nil {
 		_ = reader.Close()
