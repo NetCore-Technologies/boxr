@@ -74,9 +74,13 @@ func resolveSubIDMappings(path string, principals map[string]struct{}, hostID ui
 	if err != nil {
 		return nil, err
 	}
+	return resolveSubIDMappingsFromData(data, principals, hostID)
+}
+
+func resolveSubIDMappingsFromData(data []byte, principals map[string]struct{}, hostID uint32) ([]IDMapping, error) {
 	ranges, err := parseSubIDRanges(data, principals, hostID)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
 	mappings := make([]IDMapping, 0, 1+len(ranges))
 	mappings = append(mappings, IDMapping{ContainerID: 0, HostID: hostID, Size: 1})
