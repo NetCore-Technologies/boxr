@@ -365,7 +365,7 @@ func Init(args []string) error {
 			return fmt.Errorf("configure loopback in private network namespace: %w", err)
 		}
 	}
-	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges || options.SeccompProfile != "" {
+	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges || options.SeccompProfile != "" || options.Landlock {
 		// Linux credential, capability and seccomp syscalls apply to the
 		// calling thread. Keep the init goroutine on that thread through exec.
 		runtime.LockOSThread()
@@ -395,9 +395,14 @@ func Init(args []string) error {
 			return fmt.Errorf("switch to container user %q: %w", options.User, err)
 		}
 	}
-	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" {
+	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" || options.Landlock {
 		if err := setNoNewPrivileges(); err != nil {
 			return fmt.Errorf("set no-new-privileges: %w", err)
+		}
+	}
+	if options.Landlock {
+		if err := applyLandlockReadOnlyRootFS(options); err != nil {
+			return fmt.Errorf("apply Landlock read-only rootfs policy: %w", err)
 		}
 	}
 	if options.SeccompProfile != "" {
