@@ -2421,7 +2421,8 @@ Run options:
   --userns          enable a private user namespace with subordinate UID/GID mappings
   --cap-drop NAME   remove a Linux capability, or ALL (repeatable)
   --no-new-privileges block privilege gain through execve
-  --seccomp-profile baseline deny selected high-risk syscalls (Linux)
+  --seccomp-profile baseline|custom select a built-in or versioned custom syscall filter
+  --seccomp-policy-file PATH load a strict JSON policy (selects custom)
   --security-profile default|baseline|restricted|untrusted apply mandatory security presets
   --memory-high N   set the cgroup v2 memory.high threshold
   --memory-low N    set the cgroup v2 memory.low protection
