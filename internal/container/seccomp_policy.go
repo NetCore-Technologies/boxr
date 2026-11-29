@@ -36,11 +36,35 @@ type SeccompArgRule struct {
 	Mask  uint32 `json:"mask,omitempty"`
 }
 
+func (argument *SeccompArgRule) UnmarshalJSON(data []byte) error {
+	type wireSeccompArgRule SeccompArgRule
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, required := range []string{"index", "op", "value"} {
+		if _, ok := fields[required]; !ok {
+			return fmt.Errorf("seccomp argument predicate requires %q", required)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var decoded wireSeccompArgRule
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*argument = SeccompArgRule(decoded)
+	return nil
+}
+
 // DecodeSeccompPolicy decodes a bounded, versioned policy and rejects unknown
 // fields, trailing documents, and unsupported policy semantics.
 func DecodeSeccompPolicy(data []byte) (*SeccompPolicy, error) {
 	if len(data) == 0 || len(data) > MaxSeccompPolicyBytes {
 		return nil, fmt.Errorf("seccomp policy must be between 1 and %d bytes", MaxSeccompPolicyBytes)
+	}
+	if err := rejectDuplicateJSONFields(data); err != nil {
+		return nil, fmt.Errorf("validate seccomp policy JSON: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -61,12 +85,88 @@ func DecodeSeccompPolicy(data []byte) (*SeccompPolicy, error) {
 	return &policy, nil
 }
 
+func rejectDuplicateJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var consume func(int) error
+	consume = func(depth int) error {
+		if depth > 64 {
+			return fmt.Errorf("JSON nesting exceeds 64 levels")
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return fmt.Errorf("JSON object contains a non-string key")
+				}
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("JSON object repeats key %q", key)
+				}
+				seen[key] = struct{}{}
+				if err := consume(depth + 1); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			if end != json.Delim('}') {
+				return fmt.Errorf("JSON object is not closed")
+			}
+		case '[':
+			for decoder.More() {
+				if err := consume(depth + 1); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			if end != json.Delim(']') {
+				return fmt.Errorf("JSON array is not closed")
+			}
+		default:
+			return fmt.Errorf("unexpected JSON delimiter %q", delimiter)
+		}
+		return nil
+	}
+	if err := consume(0); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("seccomp policy contains trailing JSON data")
+		}
+		return fmt.Errorf("read trailing JSON data: %w", err)
+	}
+	return nil
+}
+
 func ValidateSeccompPolicy(policy *SeccompPolicy) error {
 	if policy == nil {
 		return fmt.Errorf("custom seccomp profile requires a policy document")
 	}
 	if policy.Version != 1 {
 		return fmt.Errorf("seccomp policy version must be 1")
+	}
+	if policy.Syscalls == nil {
+		return fmt.Errorf("seccomp policy syscalls must be an array (use [] when no custom rules are needed)")
 	}
 	if !validSeccompAction(policy.DefaultAction) {
 		return fmt.Errorf("seccomp defaultAction must be allow, errno, or kill")
@@ -141,6 +241,18 @@ func ValidateSeccompPolicy(policy *SeccompPolicy) error {
 func ValidateSeccompPolicySyscalls(policy *SeccompPolicy) error {
 	if err := ValidateSeccompPolicy(policy); err != nil {
 		return err
+	}
+	if len(policy.Architectures) > 0 {
+		architectureAllowed := false
+		for _, architecture := range policy.Architectures {
+			if architecture == runtime.GOARCH {
+				architectureAllowed = true
+				break
+			}
+		}
+		if !architectureAllowed {
+			return fmt.Errorf("seccomp policy does not include the current architecture %q", runtime.GOARCH)
+		}
 	}
 	for ruleIndex, rule := range policy.Syscalls {
 		for _, name := range rule.Names {
