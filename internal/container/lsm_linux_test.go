@@ -83,10 +83,10 @@ func TestApplyLSMExecLabelsWritesWorkloadExecTransitions(t *testing.T) {
 	if len(paths) != 2 || paths[0] != appArmorExecAttribute || paths[1] != legacyExecAttribute {
 		t.Fatalf("exec attribute paths = %v", paths)
 	}
-	if got := attributes[0].String(); got != "exec container-default" {
+	if got := attributes[0].buffer.String(); got != "exec container-default" {
 		t.Errorf("AppArmor request = %q", got)
 	}
-	if got := attributes[1].String(); got != options.SELinuxLabel {
+	if got := attributes[1].buffer.String(); got != options.SELinuxLabel {
 		t.Errorf("SELinux request = %q", got)
 	}
 	for index, attribute := range attributes {
