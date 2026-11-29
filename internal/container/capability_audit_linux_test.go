@@ -25,6 +25,17 @@ CapAmb:	0000000000000001
 	}
 }
 
+func TestParseLinuxCapabilityStateSupportsKernelsWithoutAmbientCapabilities(t *testing.T) {
+	input := "CapInh: 0\\nCapPrm: 1\\nCapEff: 1\\nCapBnd: 3\\n"
+	state, err := parseLinuxCapabilityState(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("pre-ambient capability status rejected: %v", err)
+	}
+	if state.Ambient != 0 {
+		t.Fatalf("missing CapAmb must mean no ambient capabilities, got %#x", state.Ambient)
+	}
+}
+
 func TestParseLinuxCapabilityStateRejectsMalformedOrIncompleteStatus(t *testing.T) {
 	for name, input := range map[string]string{
 		"missing ambient": "CapInh: 0\nCapPrm: 0\nCapEff: 0\nCapBnd: 0\n",
