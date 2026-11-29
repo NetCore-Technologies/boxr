@@ -4494,4 +4494,3 @@ func TestBuildRunPlanCountsIDMappedBindMounts(t *testing.T) {
 		t.Fatalf("run plan mount counts = total %d, idmapped %d; want 3 and 2", plan.BindMountCount, plan.IDMappedBindMountCount)
 	}
 }
-
