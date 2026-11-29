@@ -491,7 +491,7 @@ func (o Options) Validate() error {
 		return fmt.Errorf("seccomp profile %q is unsupported on %s/%s", o.SeccompProfile, runtime.GOOS, runtime.GOARCH)
 	}
 	if o.SeccompProfile == "custom" {
-		if err := ValidateSeccompPolicy(o.SeccompPolicy); err != nil {
+		if err := ValidateSeccompPolicySyscalls(o.SeccompPolicy); err != nil {
 			return fmt.Errorf("custom seccomp policy: %w", err)
 		}
 	} else if o.SeccompPolicy != nil {
