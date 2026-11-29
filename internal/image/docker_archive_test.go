@@ -56,6 +56,39 @@ func dockerTestLayer(t *testing.T, entries ...dockerTestEntry) ([]byte, string) 
 	return append([]byte(nil), data...), "sha256:" + hex.EncodeToString(sum[:])
 }
 
+func FuzzCleanDockerArchivePath(f *testing.F) {
+	for _, seed := range []string{
+		"etc/passwd", "usr/bin/tool", "./etc/os-release", ".", "./",
+		"", "/", "/etc/passwd", "../escape", "etc/../../host",
+		"nested/../escape", "a//b", "a:b", "a\\b", "nul\x00byte",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		clean, err := cleanDockerArchivePath(name)
+		if err != nil {
+			return
+		}
+		if clean == "." {
+			if name != "." && name != "./" {
+				t.Fatalf("unexpected root path accepted: input=%q", name)
+			}
+			return
+		}
+		if clean == "" || !filepath.IsLocal(filepath.FromSlash(clean)) {
+			t.Fatalf("accepted Docker archive path is not local: input=%q clean=%q", name, clean)
+		}
+		if filepath.ToSlash(filepath.Clean(filepath.FromSlash(clean))) != clean {
+			t.Fatalf("accepted Docker archive path is not canonical: input=%q clean=%q", name, clean)
+		}
+		for _, component := range strings.Split(clean, "/") {
+			if component == "" || component == "." || component == ".." || strings.ContainsAny(component, ":\\\x00") {
+				t.Fatalf("accepted Docker archive path has unsafe component: input=%q clean=%q component=%q", name, clean, component)
+			}
+		}
+	})
+}
+
 func TestApplyLayerArchiveSupportsZstandard(t *testing.T) {
 	plain, _ := dockerTestLayer(t, dockerTestEntry{name: "usr/share/boxr-zstd", data: []byte("zstandard layer\n")})
 	var encoded bytes.Buffer
