@@ -80,6 +80,13 @@ func readRuntimeOptions(input io.Reader) ([]byte, error) {
 
 // RunWithHooks is Run with host-side lifecycle callbacks for state tracking.
 func RunWithHooks(command string, args []string, options Options, hooks Hooks) error {
+	return RunWithSecrets(command, args, options, nil, hooks)
+}
+
+// RunWithSecrets starts a workload and passes selected secret files as sealed
+// memfd descriptors. Secret source paths and bytes are never serialized into
+// Options, helper argv, or the helper's environment.
+func RunWithSecrets(command string, args []string, options Options, sources []SecretSource, hooks Hooks) error {
 	if command == "" {
 		return fmt.Errorf("command cannot be empty")
 	}
@@ -91,6 +98,18 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	if err := options.Validate(); err != nil {
 		return fmt.Errorf("invalid container options: %w", err)
 	}
+	secretFiles, err := openSecretSources(options.SecretMounts, sources)
+	if err != nil {
+		return fmt.Errorf("prepare container secrets: %w", err)
+	}
+	closeSecretFiles := func() {
+		for _, file := range secretFiles {
+			_ = file.Close()
+		}
+		secretFiles = nil
+	}
+	defer closeSecretFiles()
+
 	var overlayLock *os.File
 	if options.OverlayDir != "" {
 		overlayLock, err = acquireOverlayLock(options.OverlayDir)
@@ -140,7 +159,7 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	helperArgs := []string{"__boxr-init", resolvedCommand}
 	helperArgs = append(helperArgs, args...)
 	cmd := exec.Command(executable, helperArgs...)
-	cmd.ExtraFiles = []*os.File{readyReader, optionsReader}
+	cmd.ExtraFiles = append([]*os.File{readyReader, optionsReader}, secretFiles...)
 	cmd.Env = helperProcessEnvironment(options, os.Environ())
 	cloneFlags := uintptr(syscall.CLONE_NEWPID | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC)
 	if options.NetworkMode == "none" || options.NetworkMode == "bridge" {
@@ -232,6 +251,8 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	}
 	_ = readyReader.Close()
 	_ = optionsReader.Close()
+	// The helper now owns independent copies of these descriptors.
+	closeSecretFiles()
 	optionsWritten, writeErr := optionsWriter.Write(encodedOptions)
 	closeOptionsErr := optionsWriter.Close()
 	if optionsWritten != len(encodedOptions) && writeErr == nil {
@@ -399,6 +420,11 @@ func Init(args []string) error {
 	if err := options.Validate(); err != nil {
 		return fmt.Errorf("invalid runtime options: %w", err)
 	}
+	secretPayloads, err := readInheritedSecrets(options.SecretMounts)
+	if err != nil {
+		return fmt.Errorf("receive sealed workload secrets: %w", err)
+	}
+	defer wipeSecretPayloads(secretPayloads)
 	ready := os.NewFile(uintptr(3), "boxr-ready")
 	if ready == nil {
 		return fmt.Errorf("startup synchronization pipe is unavailable")
@@ -443,6 +469,9 @@ func Init(args []string) error {
 	if options.RootFS != "" {
 		if err := setupRootFS(options); err != nil {
 			return err
+		}
+		if err := writeSecretFiles(secretPayloads); err != nil {
+			return fmt.Errorf("install workload secrets: %w", err)
 		}
 	} else if options.Workdir != "" {
 		if err := os.Chdir(options.Workdir); err != nil {
@@ -569,6 +598,11 @@ func setupRootFS(options Options) error {
 		}
 		if err := syscall.Mount("tmpfs", target, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, data); err != nil {
 			return fmt.Errorf("mount tmpfs at %s: %w", target, err)
+		}
+	}
+	if len(options.SecretMounts) > 0 {
+		if err := mountSecretTmpfs(root); err != nil {
+			return err
 		}
 	}
 	if options.MountProc {
