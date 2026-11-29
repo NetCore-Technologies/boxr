@@ -831,6 +831,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		savedOptions.Env = append([]string(nil), opts.Env...)
 		savedOptions.BindMounts = nil
 		savedOptions.ReadOnlyRootFS = false
+		savedOptions.Landlock = false
 		savedOptions.MountProc = false
 		savedOptions.TmpfsMounts = nil
 		savedOptions.OverlayDir = ""
