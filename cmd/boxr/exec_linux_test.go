@@ -259,17 +259,26 @@ func TestExpandExecShortFlagsSupportsDockerStyleCombinedOptions(t *testing.T) {
 	}
 }
 
-
 func TestExecLauncherEnvironmentDoesNotExposeHostAdmissionPolicy(t *testing.T) {
 	environment := execLauncherEnvironment([]string{
 		"PATH=/usr/bin",
 		"BOXR_ADMISSION_POLICY=/etc/boxr/host-policy.json",
 		"HOME=/root",
 	})
-	if _, ok := testEnvironmentValue(environment, "BOXR_ADMISSION_POLICY"); ok {
+	if execEnvironmentValue(environment, "BOXR_ADMISSION_POLICY") != "" {
 		t.Fatalf("host admission policy path leaked into exec launcher environment: %#v", environment)
 	}
-	if value, ok := testEnvironmentValue(environment, "PATH"); !ok || value != "/usr/bin" {
-		t.Fatalf("exec PATH = %q, present=%v", value, ok)
+	if value := execEnvironmentValue(environment, "PATH"); value != "/usr/bin" {
+		t.Fatalf("exec PATH = %q, want /usr/bin", value)
 	}
+}
+
+func execEnvironmentValue(environment []string, key string) string {
+	for _, entry := range environment {
+		name, value, ok := strings.Cut(entry, "=")
+		if ok && name == key {
+			return value
+		}
+	}
+	return ""
 }
