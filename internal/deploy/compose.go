@@ -244,7 +244,6 @@ func composeExternalNetworkName(key string, network composeNetwork) (string, err
 	return name, nil
 }
 
-
 func parseComposeSecurityOptions(node *yaml.Node) ([]string, error) {
 	if node.Kind == 0 {
 		return nil, nil
