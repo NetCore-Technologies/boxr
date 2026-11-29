@@ -161,7 +161,11 @@ func effectiveCapabilityFrom(input io.Reader, number uint) (bool, error) {
 }
 
 func cgroupDiagnostics() []Diagnostic {
-	return cgroupDiagnosticsAt("/sys/fs/cgroup")
+	root, err := resolveCgroupRoot(os.Getenv("BOXR_CGROUP_ROOT"))
+	if err != nil {
+		return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticWarn, Detail: err.Error()}}
+	}
+	return cgroupDiagnosticsAt(root)
 }
 
 func cgroupDiagnosticsAt(root string) []Diagnostic {
