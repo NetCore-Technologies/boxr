@@ -50,6 +50,8 @@ type Options struct {
 	OverlayDir          string             `json:"overlayDir,omitempty"`
 	ReadOnlyRootFS      bool               `json:"readOnlyRootfs,omitempty"`
 	Landlock            bool               `json:"landlock,omitempty"`
+	AppArmorProfile     string             `json:"appArmorProfile,omitempty"`
+	SELinuxLabel        string             `json:"selinuxLabel,omitempty"`
 	MountProc           bool               `json:"mountProc,omitempty"`
 	BindMounts          []BindMount        `json:"bindMounts,omitempty"`
 	TmpfsMounts         []TmpfsMount       `json:"tmpfsMounts,omitempty"`
@@ -446,6 +448,22 @@ func (o Options) Validate() error {
 	}
 	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
 		return fmt.Errorf("Landlock rootfs policy requires --rootfs and --read-only-rootfs")
+	}
+	if o.AppArmorProfile != "" {
+		if err := validateAppArmorProfileName(o.AppArmorProfile); err != nil {
+			return fmt.Errorf("AppArmor profile: %w", err)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("AppArmor profiles are supported only on Linux")
+		}
+	}
+	if o.SELinuxLabel != "" {
+		if err := validateSELinuxExecContext(o.SELinuxLabel); err != nil {
+			return fmt.Errorf("SELinux label: %w", err)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("SELinux execution labels are supported only on Linux")
+		}
 	}
 	if o.OverlayDir != "" {
 		if !filepath.IsAbs(o.OverlayDir) || filepath.Clean(o.OverlayDir) == "/" {
