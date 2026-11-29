@@ -220,7 +220,6 @@ func cgroupDiagnosticsAt(root string) []Diagnostic {
 	return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticOK, Detail: "CPU and memory controllers are available and delegated at the cgroup root"}}
 }
 
-
 // lsmDiagnostics reports host-level Linux Security Module availability without
 // changing policy, loading modules, or attaching profiles to any process.
 func lsmDiagnostics() []Diagnostic {
