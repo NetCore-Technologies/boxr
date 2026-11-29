@@ -4056,7 +4056,7 @@ func TestDockerCreateRejectsUnsafeSecretSourcesBeforeCreatingState(t *testing.T)
 		wantError string
 	}{
 		{name: "relative source", secrets: []dockerSecretReference{{Name: "token", Source: "relative/file"}}, wantError: "absolute"},
-		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "open"},
+		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "inspect"}
 		{name: "symlink source", secrets: []dockerSecretReference{{Name: "token", Source: symlinkSource}}, wantError: "regular"},
 		{name: "group readable source", secrets: []dockerSecretReference{{Name: "token", Source: publicSource}}, wantError: "permissions"},
 		{name: "invalid name", secrets: []dockerSecretReference{{Name: "../token", Source: privateSource}}, wantError: "Name"},
@@ -4163,7 +4163,7 @@ func TestDockerRestartUsesCachedSealedSecretDescriptors(t *testing.T) {
 		stopArgs[2] != "5s" || stopArgs[3] != containerID {
 		t.Fatalf("secret restart stop command = %#v", stopArgs)
 	}
-	if len(startArgs) != 8 || startArgs[0] != "run" ||
+	if len(startArgs) != 9 || startArgs[0] != "run" ||
 		!slices.Contains(startArgs, "--internal-secret-fds") {
 		t.Fatalf("secret restart did not invoke descriptor-aware detached run: %#v", startArgs)
 	}
