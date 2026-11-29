@@ -602,7 +602,6 @@ func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
 	}
 }
 
-
 func TestOptionsValidateAdmissionPolicyPath(t *testing.T) {
 	valid := Options{AdmissionPolicyPath: "/etc/boxr/admission.json"}
 	if err := valid.Validate(); err != nil {
