@@ -4065,7 +4065,7 @@ func TestDockerCreateRejectsUnsafeSecretSourcesBeforeCreatingState(t *testing.T)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			body, err := json.Marshal(dockerCreateRequest{
-				Image: reference,
+				Image:      reference,
 				HostConfig: dockerHostConfig{Secrets: test.secrets},
 			})
 			if err != nil {
@@ -4176,4 +4176,3 @@ func TestDockerRestartUsesCachedSealedSecretDescriptors(t *testing.T) {
 		t.Fatalf("restart secret memfd value = %q, want %q", startedSecret, secretValue)
 	}
 }
-
