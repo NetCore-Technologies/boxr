@@ -248,13 +248,14 @@ func TestApplySecurityProfiles(t *testing.T) {
 		wantNNP      bool
 		wantSeccomp  string
 		wantReadOnly bool
+		wantLandlock bool
 		wantCaps     []string
 	}{
 		{name: "default", options: Options{SecurityProfile: "default", NetworkMode: "host"}, wantNetwork: "host"},
 		{name: "baseline", options: Options{SecurityProfile: "baseline", DropCapabilities: []string{"NET_RAW", "CHOWN"}}, wantNetwork: "", wantNNP: true, wantSeccomp: "baseline", wantCaps: []string{"NET_RAW", "CHOWN"}},
 		{name: "restricted", options: Options{SecurityProfile: "restricted", NetworkMode: "host", DropCapabilities: []string{"CHOWN"}}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantCaps: []string{"CHOWN", "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE", "NET_ADMIN", "NET_RAW", "SYS_BOOT", "SYSLOG", "MKNOD", "DAC_OVERRIDE", "DAC_READ_SEARCH"}},
 		{name: "untrusted requires rootfs", options: Options{SecurityProfile: "untrusted"}, wantErr: "requires --rootfs"},
-		{name: "untrusted", options: Options{SecurityProfile: "untrusted", RootFS: "/tmp/rootfs", NetworkMode: "host"}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantReadOnly: true, wantCaps: []string{"ALL"}},
+		{name: "untrusted", options: Options{SecurityProfile: "untrusted", RootFS: "/tmp/rootfs", NetworkMode: "host"}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantReadOnly: true, wantLandlock: true, wantCaps: []string{"ALL"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -269,7 +270,7 @@ func TestApplySecurityProfiles(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ApplySecurityProfile(): %v", err)
 			}
-			if got.NetworkMode != test.wantNetwork || got.UserNamespace != test.wantUserNS || got.NoNewPrivileges != test.wantNNP || got.SeccompProfile != test.wantSeccomp || got.ReadOnlyRootFS != test.wantReadOnly {
+			if got.NetworkMode != test.wantNetwork || got.UserNamespace != test.wantUserNS || got.NoNewPrivileges != test.wantNNP || got.SeccompProfile != test.wantSeccomp || got.ReadOnlyRootFS != test.wantReadOnly || got.Landlock != test.wantLandlock {
 				t.Fatalf("unexpected profile options: %#v", got)
 			}
 			if !reflect.DeepEqual(got.DropCapabilities, test.wantCaps) {
