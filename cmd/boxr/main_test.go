@@ -4834,7 +4834,6 @@ func TestRunUsesHostAdmissionPolicyEnvironment(t *testing.T) {
 	}
 }
 
-
 func TestAdmissionValidateCommandReportsPolicyDigest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admission.json")
 	data := []byte(`{
