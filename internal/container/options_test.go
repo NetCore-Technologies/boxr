@@ -78,6 +78,8 @@ func TestOptionsValidateRootFSRequirements(t *testing.T) {
 		{name: "rootfs relative", options: Options{RootFS: "./rootfs"}},
 		{name: "host root rejected", options: Options{RootFS: "/"}},
 		{name: "read only requires rootfs", options: Options{ReadOnlyRootFS: true}},
+		{name: "Landlock requires read-only rootfs", options: Options{RootFS: "/tmp/rootfs", Landlock: true}},
+		{name: "Landlock requires rootfs", options: Options{ReadOnlyRootFS: true, Landlock: true}},
 		{name: "proc requires rootfs", options: Options{MountProc: true}},
 		{name: "absolute workdir required in rootfs", options: Options{RootFS: "/tmp/rootfs", Workdir: "tmp"}},
 		{name: "valid rootfs", options: Options{RootFS: "/tmp/rootfs", Workdir: "/tmp", MountProc: true}, valid: true},
@@ -106,6 +108,10 @@ func TestOptionsValidateResourceWeightsAndMountTargets(t *testing.T) {
 	}
 	if err := validIDMapped.Validate(); err != nil {
 		t.Fatalf("valid idmapped bind mount rejected: %v", err)
+	}
+	validLandlock := Options{RootFS: "/tmp/rootfs", ReadOnlyRootFS: true, Landlock: true}
+	if err := validLandlock.Validate(); err != nil {
+		t.Fatalf("valid Landlock policy rejected: %v", err)
 	}
 	invalid := []Options{
 		{CPUWeight: 10001}, {CPUWeight: -1}, {IOWeight: 10001}, {PidsLimit: -1},
