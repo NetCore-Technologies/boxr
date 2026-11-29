@@ -109,6 +109,32 @@ func (s *Server) containerSecretDescriptors(id string) ([]*os.File, bool) {
 	return append([]*os.File(nil), files...), exists
 }
 
+// reconcileContainerSecretDescriptors releases volatile memfds for records
+// removed outside an API delete request, such as AutoRemove after workload exit.
+func (s *Server) reconcileContainerSecretDescriptors() {
+	records, err := state.List(true)
+	if err != nil {
+		return
+	}
+	live := make(map[string]struct{}, len(records))
+	for _, record := range records {
+		live[record.ID] = struct{}{}
+	}
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	for id, files := range s.containerSecretFiles {
+		if _, exists := live[id]; exists {
+			continue
+		}
+		delete(s.containerSecretFiles, id)
+		for _, file := range files {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
+	}
+}
+
 func (s *Server) closeContainerSecretDescriptors(id string) error {
 	s.secretMu.Lock()
 	files := s.containerSecretFiles[id]
@@ -147,6 +173,7 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	defer s.reconcileContainerSecretDescriptors()
 	writer.Header().Set("API-Version", apiVersion)
 	writer.Header().Set("Docker-Experimental", "false")
 	writer.Header().Set("Ostype", "linux")
