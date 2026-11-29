@@ -117,7 +117,17 @@ func TestLandlockReadOnlyRootFSConfinesWritesAndPaths(t *testing.T) {
 	}
 
 	command := exec.Command(os.Args[0], "-test.run=^TestLandlockReadOnlyRootFSHelper$")
-	command.Env = append(os.Environ(),
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "GOCOVERDIR=") ||
+			strings.HasPrefix(entry, "BOXR_LANDLOCK_HELPER=") ||
+			strings.HasPrefix(entry, "BOXR_LANDLOCK_ROOT=") ||
+			strings.HasPrefix(entry, "BOXR_LANDLOCK_OUTSIDE=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	command.Env = append(env,
 		"GOCOVERDIR="+filepath.Join(root, "writable", "coverage"),
 		"BOXR_LANDLOCK_HELPER=1",
 		"BOXR_LANDLOCK_ROOT="+root,
