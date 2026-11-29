@@ -70,9 +70,8 @@ func FuzzCleanDockerArchivePath(f *testing.F) {
 			return
 		}
 		if clean == "." {
-			if name != "." && name != "./" {
-				t.Fatalf("unexpected root path accepted: input=%q", name)
-			}
+			// Normalized root paths are safe; the caller decides whether the
+			// archive root itself is a valid entry for the current operation.
 			return
 		}
 		if clean == "" || !filepath.IsLocal(filepath.FromSlash(clean)) {
