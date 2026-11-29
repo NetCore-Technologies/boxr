@@ -12,3 +12,7 @@ func applySeccompProfile(profile string) error {
 }
 
 func seccompProfileSupported(profile string) bool { return profile == "" }
+
+func applySeccompOptions(options Options) error {
+	return applySeccompProfile(options.SeccompProfile)
+}
