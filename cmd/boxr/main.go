@@ -400,7 +400,7 @@ func resolveImageCommand(imageEntrypoint, imageCommand []string, entrypointOverr
 }
 
 func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
-	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, '\\x00') {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, '\x00') {
 		return nil, fmt.Errorf("policy file path is empty or contains a NUL byte")
 	}
 	info, err := os.Lstat(path)
