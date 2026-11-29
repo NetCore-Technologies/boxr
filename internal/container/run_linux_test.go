@@ -406,3 +406,30 @@ func TestHelperProcessEnvironmentDoesNotExposeHostAdmissionPolicy(t *testing.T) 
 		t.Fatalf("unrelated host environment was not preserved: value=%q present=%v", value, ok)
 	}
 }
+
+func TestRunWithSealedSecretsRetainsCallerDescriptorsForRestartAttempts(t *testing.T) {
+	secret, err := createSealedSecretMemfd("restart-token", []byte("restart-token-value"))
+	if err != nil {
+		t.Fatalf("create sealed secret: %v", err)
+	}
+	defer secret.Close()
+	options := Options{
+		RootFS:       t.TempDir(),
+		SecretMounts: []SecretMount{{Name: "restart-token"}},
+	}
+	files := []*os.File{secret}
+
+	// A failed first attempt must not consume the caller-owned descriptor;
+	// the detached supervisor may need the same sealed snapshot for the next
+	// attempt when an on-failure/always restart policy applies.
+	err = RunWithSealedSecrets("", nil, options, files, Hooks{})
+	if err == nil || !strings.Contains(err.Error(), "command cannot be empty") {
+		t.Fatalf("empty command error = %v", err)
+	}
+	if _, err := secret.Stat(); err != nil {
+		t.Fatalf("caller-owned sealed descriptor was closed after failed attempt: %v", err)
+	}
+	if err := ValidateSealedSecretFiles(options.SecretMounts, files); err != nil {
+		t.Fatalf("same sealed descriptor cannot be reused for the next attempt: %v", err)
+	}
+}
