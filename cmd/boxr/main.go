@@ -4469,7 +4469,11 @@ func deferImageServiceBindMounts(image string, options *container.Options) ([]st
 		if mount.ReadOnly {
 			mode = "ro"
 		}
-		args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode)
+		if mount.IDMapped {
+			args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode+":idmap")
+		} else {
+			args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode)
+		}
 	}
 	// config.Load validates options before --image unpacks its rootfs. Pass
 	// mounts as run flags so the CLI applies them after image extraction.
@@ -5918,8 +5922,8 @@ func normalizePublishedPorts(mappings []container.PortMapping) []container.PortM
 
 func parseVolumeMount(value string) (string, container.BindMount, error) {
 	parts := strings.Split(value, ":")
-	if len(parts) < 2 || len(parts) > 3 || strings.TrimSpace(parts[0]) == "" {
-		return "", container.BindMount{}, fmt.Errorf("expected NAME:/absolute/target[:ro|rw]")
+	if len(parts) < 2 || len(parts) > 4 || strings.TrimSpace(parts[0]) == "" {
+		return "", container.BindMount{}, fmt.Errorf("expected NAME:/absolute/target[:ro|rw][:idmap]")
 	}
 	name := parts[0]
 	if err := volume.ValidateName(name); err != nil {
@@ -5929,13 +5933,28 @@ func parseVolumeMount(value string) (string, container.BindMount, error) {
 	if !filepath.IsAbs(mount.Target) || filepath.Clean(mount.Target) == "/" || strings.Contains(mount.Target, "\\") {
 		return "", container.BindMount{}, fmt.Errorf("volume target must be an absolute container path other than /")
 	}
-	if len(parts) == 3 {
-		switch parts[2] {
+	readOnlySet, readWriteSet, idMapSet := false, false, false
+	for _, option := range parts[2:] {
+		switch option {
 		case "ro":
+			if readOnlySet || readWriteSet {
+				return "", container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
 			mount.ReadOnly = true
+			readOnlySet = true
 		case "rw":
+			if readOnlySet || readWriteSet {
+				return "", container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
+			readWriteSet = true
+		case "idmap":
+			if idMapSet {
+				return "", container.BindMount{}, fmt.Errorf("idmap may only be specified once")
+			}
+			mount.IDMapped = true
+			idMapSet = true
 		default:
-			return "", container.BindMount{}, fmt.Errorf("mount mode must be ro or rw")
+			return "", container.BindMount{}, fmt.Errorf("mount option %q is unsupported (use ro, rw, or idmap)", option)
 		}
 	}
 	return name, mount, nil
