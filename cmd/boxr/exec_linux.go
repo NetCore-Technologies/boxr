@@ -238,11 +238,11 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		execOptions.AdmissionPolicyPath = admissionPolicyPath
 	}
 	if err := execOptions.Validate(); err != nil {
-		fmt.Fprintf(stderr, "boxr exec: invalid container execution options: %v\\n", err)
+		fmt.Fprintf(stderr, "boxr exec: invalid container execution options: %v\n", err)
 		return 2
 	}
 	if _, err := evaluateContainerAdmission(execOptions, record.Labels["io.boxr.image"]); err != nil {
-		fmt.Fprintf(stderr, "boxr exec: %v\\n", err)
+		fmt.Fprintf(stderr, "boxr exec: %v\n", err)
 		return 1
 	}
 	helperConfig := execHelperConfig{
