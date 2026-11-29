@@ -262,6 +262,14 @@ func PackTarGz(source, destination string) (Manifest, error) {
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return manifest, fmt.Errorf("archive destination must be outside the rootfs")
 	}
+	// Anchor reads to the source root so a path swapped for an escaping
+	// symlink between Walk's metadata lookup and file opening cannot expose
+	// files outside the rootfs being archived.
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return manifest, fmt.Errorf("open rootfs source: %w", err)
+	}
+	defer sourceRoot.Close()
 	temporary, err := os.CreateTemp(filepath.Dir(destination), ".boxr-rootfs-*.tar.gz")
 	if err != nil {
 		return manifest, err
@@ -303,7 +311,7 @@ func PackTarGz(source, destination string) (Manifest, error) {
 		header.Gname = ""
 		header.PAXRecords = nil
 		if fileInfo.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(filePath)
+			link, err := sourceRoot.Readlink(relative)
 			if err != nil {
 				return err
 			}
@@ -313,7 +321,7 @@ func PackTarGz(source, destination string) (Manifest, error) {
 			return err
 		}
 		if fileInfo.Mode().IsRegular() {
-			file, err := os.Open(filePath)
+			file, err := sourceRoot.Open(relative)
 			if err != nil {
 				return err
 			}
