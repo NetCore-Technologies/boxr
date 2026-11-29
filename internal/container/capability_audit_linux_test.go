@@ -26,7 +26,11 @@ CapAmb:	0000000000000001
 }
 
 func TestParseLinuxCapabilityStateSupportsKernelsWithoutAmbientCapabilities(t *testing.T) {
-	input := "CapInh: 0\\nCapPrm: 1\\nCapEff: 1\\nCapBnd: 3\\n"
+	input := `CapInh: 0
+CapPrm: 1
+CapEff: 1
+CapBnd: 3
+`
 	state, err := parseLinuxCapabilityState(strings.NewReader(input))
 	if err != nil {
 		t.Fatalf("pre-ambient capability status rejected: %v", err)
