@@ -167,7 +167,6 @@ func TestRunAsInitForwardsUserSignalsToWorkloadGroup(t *testing.T) {
 	}
 }
 
-
 func TestDropLinuxCapabilitiesKernelPostconditionsHelper(t *testing.T) {
 	if os.Getenv("BOXR_CAPABILITY_DROP_TEST_HELPER") != "1" {
 		return
