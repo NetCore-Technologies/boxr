@@ -453,9 +453,7 @@ func buildPlan(file File) (Plan, error) {
 			return plan, fmt.Errorf("service %q has invalid container options: %w", name, err)
 		}
 		if len(service.Options.SecretMounts) != len(service.SecretSources) {
-			if len(service.Options.SecretMounts) > 0 {
-				return plan, fmt.Errorf("service %q has %d secret names but %d runtime secret sources; define file-backed Compose secrets for every requested name", name, len(service.Options.SecretMounts), len(service.SecretSources))
-			}
+			return plan, fmt.Errorf("service %q has %d secret names but %d runtime secret sources; define file-backed Compose secrets for every requested name", name, len(service.Options.SecretMounts), len(service.SecretSources))
 		}
 		for index, mount := range service.Options.SecretMounts {
 			source := service.SecretSources[index]
