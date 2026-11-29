@@ -1052,40 +1052,40 @@ func waitForContainerRestart(id string, delay time.Duration) bool {
 }
 
 type runPlan struct {
-	Mode                 string                  `json:"mode"`
-	Command              string                  `json:"command"`
-	ArgumentCount        int                     `json:"argumentCount"`
-	ContainerName        string                  `json:"containerName,omitempty"`
-	ImageReference       string                  `json:"imageReference,omitempty"`
-	WorkingDirectory     string                  `json:"workingDirectory,omitempty"`
-	RootFSConfigured     bool                    `json:"rootfsConfigured"`
-	OverlayConfigured    bool                    `json:"overlayConfigured"`
-	NetworkMode          string                  `json:"networkMode"`
-	NetworkName          string                  `json:"networkName,omitempty"`
-	PublishedPorts       []container.PortMapping `json:"publishedPorts,omitempty"`
-	RestartPolicy        string                  `json:"restartPolicy,omitempty"`
-	RestartMaxRetries    int                     `json:"restartMaxRetries,omitempty"`
-	RestartDelayMS       int                     `json:"restartDelayMs,omitempty"`
-	MemoryLimitBytes     int64                   `json:"memoryLimitBytes,omitempty"`
-	MemoryHighBytes      int64                   `json:"memoryHighBytes,omitempty"`
-	CPUs                 float64                 `json:"cpus,omitempty"`
-	CPUWeight            int                     `json:"cpuWeight,omitempty"`
-	IOWeight             int                     `json:"ioWeight,omitempty"`
-	PIDsLimit            int64                   `json:"pidsLimit,omitempty"`
-	BindMountCount          int                     `json:"bindMountCount"`
+	Mode                   string                  `json:"mode"`
+	Command                string                  `json:"command"`
+	ArgumentCount          int                     `json:"argumentCount"`
+	ContainerName          string                  `json:"containerName,omitempty"`
+	ImageReference         string                  `json:"imageReference,omitempty"`
+	WorkingDirectory       string                  `json:"workingDirectory,omitempty"`
+	RootFSConfigured       bool                    `json:"rootfsConfigured"`
+	OverlayConfigured      bool                    `json:"overlayConfigured"`
+	NetworkMode            string                  `json:"networkMode"`
+	NetworkName            string                  `json:"networkName,omitempty"`
+	PublishedPorts         []container.PortMapping `json:"publishedPorts,omitempty"`
+	RestartPolicy          string                  `json:"restartPolicy,omitempty"`
+	RestartMaxRetries      int                     `json:"restartMaxRetries,omitempty"`
+	RestartDelayMS         int                     `json:"restartDelayMs,omitempty"`
+	MemoryLimitBytes       int64                   `json:"memoryLimitBytes,omitempty"`
+	MemoryHighBytes        int64                   `json:"memoryHighBytes,omitempty"`
+	CPUs                   float64                 `json:"cpus,omitempty"`
+	CPUWeight              int                     `json:"cpuWeight,omitempty"`
+	IOWeight               int                     `json:"ioWeight,omitempty"`
+	PIDsLimit              int64                   `json:"pidsLimit,omitempty"`
+	BindMountCount         int                     `json:"bindMountCount"`
 	IDMappedBindMountCount int                     `json:"idMappedBindMountCount"`
-	TmpfsMountCount         int                     `json:"tmpfsMountCount"`
-	EnvironmentKeys      []string                `json:"environmentKeys"`
-	EnvironmentValues    string                  `json:"environmentValues"`
-	LabelKeys            []string                `json:"labelKeys"`
-	LabelValues          string                  `json:"labelValues"`
-	DropCapabilityCount  int                     `json:"dropCapabilityCount"`
-	UserNamespace        bool                    `json:"userNamespace"`
-	NoNewPrivileges      bool                    `json:"noNewPrivileges"`
-	SeccompProfile       string                  `json:"seccompProfile,omitempty"`
-	SecurityProfile      string                  `json:"securityProfile,omitempty"`
-	ResourceProfile      string                  `json:"resourceProfile,omitempty"`
-	NoContainerStateMade bool                    `json:"noContainerStateCreated"`
+	TmpfsMountCount        int                     `json:"tmpfsMountCount"`
+	EnvironmentKeys        []string                `json:"environmentKeys"`
+	EnvironmentValues      string                  `json:"environmentValues"`
+	LabelKeys              []string                `json:"labelKeys"`
+	LabelValues            string                  `json:"labelValues"`
+	DropCapabilityCount    int                     `json:"dropCapabilityCount"`
+	UserNamespace          bool                    `json:"userNamespace"`
+	NoNewPrivileges        bool                    `json:"noNewPrivileges"`
+	SeccompProfile         string                  `json:"seccompProfile,omitempty"`
+	SecurityProfile        string                  `json:"securityProfile,omitempty"`
+	ResourceProfile        string                  `json:"resourceProfile,omitempty"`
+	NoContainerStateMade   bool                    `json:"noContainerStateCreated"`
 }
 
 func restartPolicyName(value string) string {
@@ -1135,7 +1135,7 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 		MemoryHighBytes: opts.MemoryHighBytes, CPUs: opts.CPUs, CPUWeight: opts.CPUWeight,
 		IOWeight: opts.IOWeight, PIDsLimit: opts.PidsLimit, BindMountCount: len(opts.BindMounts),
 		IDMappedBindMountCount: countIDMappedBindMounts(opts.BindMounts),
-		TmpfsMountCount: len(opts.TmpfsMounts), EnvironmentKeys: envKeys, EnvironmentValues: "redacted",
+		TmpfsMountCount:        len(opts.TmpfsMounts), EnvironmentKeys: envKeys, EnvironmentValues: "redacted",
 		LabelKeys: labelKeys, LabelValues: "redacted", DropCapabilityCount: len(opts.DropCapabilities),
 		UserNamespace: opts.UserNamespace, NoNewPrivileges: opts.NoNewPrivileges,
 		SeccompProfile: opts.SeccompProfile, SecurityProfile: opts.SecurityProfile, ResourceProfile: opts.ResourceProfile, NoContainerStateMade: true,
