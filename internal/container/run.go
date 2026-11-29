@@ -404,6 +404,13 @@ func Init(args []string) error {
 			return fmt.Errorf("switch to container user %q: %w", options.User, err)
 		}
 	}
+	if preserveSetUID && len(options.DropCapabilities) > 0 {
+		// CAP_SETUID was retained only to complete setgroups/setgid/setuid.
+		// Remove it again before NNP, seccomp and the workload fork.
+		if err := dropLinuxCapabilitySets(options.DropCapabilities); err != nil {
+			return fmt.Errorf("finalize capability drop after user switch: %w", err)
+		}
+	}
 	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" || options.Landlock {
 		if err := setNoNewPrivileges(); err != nil {
 			return fmt.Errorf("set no-new-privileges: %w", err)
@@ -657,6 +664,8 @@ func configureUserNamespace(pid int) error {
 const (
 	prSetNoNewPrivileges = 38
 	prCapBsetDrop        = 24
+	prCapAmbient         = 47
+	prCapAmbientClearAll = 4
 	capabilityVersion3   = 0x20080522
 )
 
@@ -687,7 +696,16 @@ func dropLinuxCapabilitiesPreservingSetUID(values []string) error {
 }
 
 func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error {
-	numbers, _ := normalizedCapabilities(values)
+	numbers, err := requestedCapabilityNumbers(values)
+	if err != nil {
+		return err
+	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	if err := clearAmbientCapabilities(); err != nil {
+		return fmt.Errorf("clear ambient capabilities before dropping capabilities: %w", err)
+	}
 	// Drop the bounding set while CAP_SETPCAP is still present in the effective set.
 	for _, number := range numbers {
 		_, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prCapBsetDrop, uintptr(number), 0)
@@ -695,13 +713,52 @@ func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error
 			return fmt.Errorf("drop capability %d from bounding set: %w", number, errno)
 		}
 	}
+	return applyLinuxCapabilitySetDrop(values, numbers, preserveSetUID)
+}
+
+// dropLinuxCapabilitySets reapplies a capability-set drop without changing the
+// bounding set. It is used after a temporary CAP_SETUID privilege transition,
+// so the preserved bit cannot leak into the workload.
+func dropLinuxCapabilitySets(values []string) error {
+	numbers, err := requestedCapabilityNumbers(values)
+	if err != nil {
+		return err
+	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	if err := clearAmbientCapabilities(); err != nil {
+		return fmt.Errorf("clear ambient capabilities: %w", err)
+	}
+	return applyLinuxCapabilitySetDrop(values, numbers, false)
+}
+
+func clearAmbientCapabilities() error {
+	_, _, errno := syscall.RawSyscall6(
+		syscall.SYS_PRCTL,
+		prCapAmbient,
+		prCapAmbientClearAll,
+		0, 0, 0, 0,
+	)
+	// Ambient capabilities were introduced in Linux 4.3. EINVAL/ENOSYS
+	// means this kernel has no ambient set to clear.
+	if errno == syscall.EINVAL || errno == syscall.ENOSYS {
+		return nil
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func applyLinuxCapabilitySetDrop(values []string, numbers []int, preserveSetUID bool) error {
 	header := capabilityHeader{Version: capabilityVersion3}
 	var data [2]capabilityData
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_CAPGET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
 		return fmt.Errorf("read process capabilities: %w", errno)
 	}
 	for _, number := range numbers {
-		if preserveSetUID && number == 7 { // CAP_SETUID
+		if preserveSetUID && number == 7 { // CAP_SETUID is temporary until the UID switch completes.
 			continue
 		}
 		word, bit := number/32, uint(number%32)
@@ -712,6 +769,17 @@ func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error
 	}
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
 		return fmt.Errorf("apply capability set: %w", errno)
+	}
+
+	// A successful CAPSET is not sufficient evidence: audit the kernel's
+	// resulting process and bounding sets and fail closed if any requested
+	// capability remains available.
+	state, err := readLinuxCapabilityState()
+	if err != nil {
+		return fmt.Errorf("audit capability drop result: %w", err)
+	}
+	if err := verifyDroppedCapabilityState(state, values, preserveSetUID); err != nil {
+		return fmt.Errorf("capability drop postcondition failed: %w", err)
 	}
 	return nil
 }
