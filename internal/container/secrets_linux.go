@@ -15,10 +15,10 @@ import (
 
 const (
 	secretDescriptorStart = 5
-	maxSecretBytes         = 1 << 20
-	maxTotalSecretBytes    = 4 << 20
-	secretFileMode         = 0444
-	secretDirectoryMode    = 0711
+	maxSecretBytes        = 1 << 20
+	maxTotalSecretBytes   = 4 << 20
+	secretFileMode        = 0444
+	secretDirectoryMode   = 0711
 )
 
 type secretPayload struct {
