@@ -299,3 +299,24 @@ func TestConfigLoadsLSMExecutionLabels(t *testing.T) {
 		t.Fatalf("loaded LSM options = %#v", loaded.Options)
 	}
 }
+
+
+func TestJSONSchemaDescribesLSMExecutionLabels(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"appArmorProfile", "selinuxLabel"} {
+		if _, ok := options.Properties[name]; !ok {
+			t.Errorf("run configuration schema does not describe %s", name)
+		}
+	}
+}
