@@ -3776,7 +3776,6 @@ func TestDockerContainerInspectPreservesTTYAndStdinConfig(t *testing.T) {
 	}
 }
 
-
 func TestDockerCreateMapsSupportedSecurityOptions(t *testing.T) {
 	server := setupEngineAPITest(t)
 	const reference = "registry.example/team/lsm-app:latest"
@@ -3809,7 +3808,7 @@ func TestDockerCreateRejectsUnsupportedSecurityOptions(t *testing.T) {
 	for _, value := range []string{"apparmor=unconfined", "seccomp=unconfined", "label=disable", "no-new-privileges=maybe"} {
 		t.Run(value, func(t *testing.T) {
 			body, err := json.Marshal(map[string]any{
-				"Image": "alpine:latest",
+				"Image":      "alpine:latest",
 				"HostConfig": map[string]any{"SecurityOpt": []string{value}},
 			})
 			if err != nil {
