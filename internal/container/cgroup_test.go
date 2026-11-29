@@ -152,6 +152,17 @@ func TestConfigureCgroupAtEnablesOnlyRequestedControllers(t *testing.T) {
 	}
 }
 
+func TestApplyCgroupIgnoresRootOverrideWithoutCgroupRequests(t *testing.T) {
+	t.Setenv("BOXR_CGROUP_ROOT", filepath.Join(t.TempDir(), "not-a-cgroup"))
+	cleanup, err := applyCgroup(os.Getpid(), Options{})
+	if err != nil {
+		t.Fatalf("applyCgroup with no resource controls: %v", err)
+	}
+	if cleanup != nil {
+		t.Fatal("applyCgroup returned a cleanup function without creating a cgroup")
+	}
+}
+
 func TestResolveCgroupRootDefaultsToSystemMount(t *testing.T) {
 	root, err := resolveCgroupRoot("")
 	if err != nil {
