@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -3800,6 +3801,22 @@ func TestDockerCreateMapsSupportedSecurityOptions(t *testing.T) {
 	defer state.Remove(record.ID)
 	if record.Options.AppArmorProfile != "container-default" || !record.Options.NoNewPrivileges {
 		t.Fatalf("persisted security options = %#v", record.Options)
+	}
+	inspect := engineAPIRequest(server, http.MethodGet, "/v1.45/containers/"+record.ID+"/json")
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("inspect status=%d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspected struct {
+		HostConfig struct {
+			SecurityOpt []string `json:"SecurityOpt"`
+		} `json:"HostConfig"`
+	}
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspected); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"apparmor=container-default", "no-new-privileges=true"}
+	if !reflect.DeepEqual(inspected.HostConfig.SecurityOpt, want) {
+		t.Fatalf("inspect SecurityOpt = %v, want %v", inspected.HostConfig.SecurityOpt, want)
 	}
 }
 
