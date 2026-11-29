@@ -25,7 +25,7 @@ It is an early-stage runtime and **not a hardened security boundary or Docker re
 
 - **Namespaces and networking:** PID, UTS, mount, IPC, optional user namespaces with caller and subordinate UID/GID mappings, when host delegation and mapping helpers are available, host or isolated networking, and managed IPv4 Linux bridge networks with veth attachment, per-network IPAM, gateway routes, optional per-network NAT, and TCP/UDP host port publishing with scoped DNAT rules.
 - **Filesystem:** optional chroot rootfs, private mount propagation, read-only rootfs, optional Landlock write confinement (`--landlock`), proc, recursive bind mounts, read-only and idmapped bind mounts, bounded tmpfs mounts and optional persistent OverlayFS writable layers (`--overlay-dir`). Landlock is available to the `untrusted` preset and can be requested explicitly for read-only rootfs runs; it grants writes only to writable bind/tmpfs targets and fails closed if unsupported. ID-mapped mounts require Linux 5.12 or newer and source-filesystem support; Boxr fails explicitly rather than changing host ownership.
-- **Security controls:** capability drops, `no_new_privileges`, and an opt-in architecture-guarded seccomp baseline denylist. These are defense-in-depth controls, not a sandbox guarantee.
+- **Security controls:** capability drops, `no_new_privileges`, the architecture-guarded seccomp baseline denylist, and optional versioned custom seccomp policies with argument-aware syscall rules. Custom policies are compiled to kernel BPF by Boxr, retain the mandatory high-risk syscall denylist, and reject raw BPF, unknown fields, duplicate keys, unsupported syscall names and unsupported architectures. These are defense-in-depth controls, not a sandbox guarantee.
 - **cgroup v2:** memory max/high/low/min/swap, CPU quota/weight, I/O weight, PID limits and group OOM policy. The blocked helper is attached before workload execution.
 - **Configuration and deployment:** versioned JSON run files, strict multi-service manifests, dependency-aware parallel startup, bounded TCP/HTTP loopback readiness gates, service-specific resource and lifecycle budgets, published TCP/UDP ports, and secret-redacted plans.
 - **Local lifecycle:** persistent records, foreground and detached per-container supervisors, bounded detached restart policies, `ps`, `inspect`, `stats`, `events`, `logs` (tail/follow), `stop` (graceful TERM then KILL), `kill`, `wait`, `rm`, automatic record removal and age-based pruning.
@@ -452,9 +452,9 @@ Bridge networking currently provides host-local IPv4 connectivity only. It does 
 - Linux kernel with support for PID, UTS, mount, IPC and network namespaces. Bridge mode needs the privileges to create bridge/veth links and configure container network namespaces.
 - cgroup v2 must be mounted and writable with requested controllers delegated for resource-limit options. For a non-root process, set `BOXR_CGROUP_ROOT` to an empty cgroup-v2 directory delegated to that account; Boxr validates the filesystem type and fails closed when required controllers or write permissions are missing.
 - `--rootfs` is an existing directory owned/prepared by the operator. `boxr image pull` supports schema-2 OCI and Docker distribution manifests with up to 128 verified tar or gzip layers; the merged filesystem is flattened into Boxr's canonical local image layer. `boxr image push` publishes a standard OCI gzip layer from the canonical single-layer local image; original multi-layer history is not retained. For offline transfers, import and export Docker-compatible archives with `docker save`/`docker load` and `boxr image load`/`boxr image save --format docker`.
-- `--network none` creates a private network namespace with loopback only; `host` is the default. Managed bridge mode is selected with `--network bridge --network-name NAME` and requires an existing network from `boxr network create`. Bridge networking is IPv4-only and currently has no IPv6, published host ports, embedded DNS/service-name discovery, multi-host overlay, or network attach/detach for already-running containers. Outbound NAT is enabled by default for managed bridges; `boxr network create --no-nat` disables Boxr's NAT rules but does not override the host's other routing/firewall policy. Bridge setup requires `ip` (iproute2), `nsenter`, `iptables`, `sysctl`, and the necessary host privileges. `--seccomp-profile baseline` enables a fixed architecture-specific denylist and automatically enables no-new-privileges; it is defense-in-depth, not a sandbox policy.
+- `--network none` creates a private network namespace with loopback only; `host` is the default. Managed bridge mode is selected with `--network bridge --network-name NAME` and requires an existing network from `boxr network create`. Bridge networking is IPv4-only and currently has no IPv6, published host ports, embedded DNS/service-name discovery, multi-host overlay, or network attach/detach for already-running containers. Outbound NAT is enabled by default for managed bridges; `boxr network create --no-nat` disables Boxr's NAT rules but does not override the host's other routing/firewall policy. Bridge setup requires `ip` (iproute2), `nsenter`, `iptables`, `sysctl`, and the necessary host privileges. `--seccomp-profile baseline` enables a fixed architecture-specific denylist and automatically enables no-new-privileges. `--seccomp-profile custom --seccomp-policy-file PATH` loads a versioned JSON policy with allow/errno/kill actions and argument predicates (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `masked_eq`). The compiler always applies Boxr's mandatory high-risk syscall denylist first, so a custom allow rule cannot undo it. Argument predicates compare the low 32 bits of the selected syscall argument. Policy files are bounded to 1 MiB, must be regular non-symlink files, and are rejected when their schema or current architecture is unsupported. Both profiles are defense-in-depth, not a sandbox policy.
 - Named volumes require `--rootfs`; they are not a host-wide container filesystem abstraction and must not be treated as encrypted storage.
-- OverlayFS provides a persistent writable rootfs view. Registry pulls validate and apply each OCI/Docker layer before flattening the merged filesystem into the local OCI-layout image store; registry pushes publish Boxr's flattened image using standard OCI gzip-layer media types; arbitrary multi-layer history is not preserved. Boxr does not preserve arbitrary multi-layer graphs for push or provide Docker-daemon integration, customizable seccomp profiles, device filtering, LSM policy management, bridge-network DNS/service discovery, IPv6 networking, daemonized detached containers, or an OCI runtime-spec bundle interface.
+- OverlayFS provides a persistent writable rootfs view. Registry pulls validate and apply each OCI/Docker layer before flattening the merged filesystem into the local OCI-layout image store; registry pushes publish Boxr's flattened image using standard OCI gzip-layer media types; arbitrary multi-layer history is not preserved. Boxr does not preserve arbitrary multi-layer graphs for push or provide Docker-daemon integration, device filtering, AppArmor/SELinux profile management, bridge-network DNS/service discovery, IPv6 networking, daemonized detached containers, or an OCI runtime-spec bundle interface.
 - Host kernel bugs, namespace escape vulnerabilities, privileged mounts and workload arguments remain outside boxr's guarantees. Do not use it for hostile multi-tenant workloads.
 
 Read [SECURITY.md](SECURITY.md) before using the runtime. See [how it works](docs/how-it-works.md), the [implemented feature matrix](docs/FEATURE_MATRIX.md), and [toolchain review](docs/TOOLCHAIN.md).
@@ -475,6 +475,23 @@ Use `boxr image pull --authfile ~/.docker/config.json REGISTRY/IMAGE:TAG` or the
 ```bash
 # Apply a practical hardening baseline (seccomp, no-new-privileges, NET_RAW dropped)
 boxr run --security-profile baseline -- /bin/sh
+
+# Load an architecture-aware custom seccomp policy (this example blocks AF_INET sockets)
+cat > ./seccomp-policy.json <<'JSON'
+{
+  "version": 1,
+  "architectures": ["amd64", "arm64"],
+  "defaultAction": "allow",
+  "syscalls": [
+    {
+      "names": ["socket"],
+      "action": "errno",
+      "args": [{"index": 0, "op": "eq", "value": 2}]
+    }
+  ]
+}
+JSON
+boxr run --seccomp-profile custom --seccomp-policy-file ./seccomp-policy.json -- /bin/sh
 
 # Disable container networking, use a private user namespace and drop high-risk capabilities
 boxr run --security-profile restricted -- /bin/sh
