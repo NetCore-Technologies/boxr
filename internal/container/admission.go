@@ -60,12 +60,12 @@ type AdmissionRequest struct {
 
 // AdmissionDecision is safe to expose in diagnostics and dry-run output.
 type AdmissionDecision struct {
-	Allowed        bool   `json:"allowed"`
-	PolicyVersion  int    `json:"policyVersion"`
-	PolicyDigest   string `json:"policyDigest"`
+	Allowed       bool   `json:"allowed"`
+	PolicyVersion int    `json:"policyVersion"`
+	PolicyDigest  string `json:"policyDigest"`
 	DefaultAction string `json:"defaultAction"`
-	MatchedRule    string `json:"matchedRule,omitempty"`
-	Reason         string `json:"reason"`
+	MatchedRule   string `json:"matchedRule,omitempty"`
+	Reason        string `json:"reason"`
 }
 
 func LoadAdmissionPolicy(path string) (AdmissionPolicy, string, error) {
