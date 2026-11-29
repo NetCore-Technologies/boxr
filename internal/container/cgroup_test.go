@@ -152,6 +152,28 @@ func TestConfigureCgroupAtEnablesOnlyRequestedControllers(t *testing.T) {
 	}
 }
 
+func TestResolveCgroupRootDefaultsToSystemMount(t *testing.T) {
+	root, err := resolveCgroupRoot("")
+	if err != nil {
+		t.Fatalf("resolveCgroupRoot(default): %v", err)
+	}
+	if root != cgroupRoot {
+		t.Fatalf("default cgroup root = %q, want %q", root, cgroupRoot)
+	}
+}
+
+func TestResolveCgroupRootRejectsUnsafeOverrides(t *testing.T) {
+	for _, requested := range []string{"relative/path", filepath.Join(t.TempDir(), "missing")} {
+		if _, err := resolveCgroupRoot(requested); err == nil {
+			t.Errorf("resolveCgroupRoot(%q) unexpectedly succeeded", requested)
+		}
+	}
+	ordinaryDirectory := t.TempDir()
+	if _, err := resolveCgroupRoot(ordinaryDirectory); err == nil {
+		t.Fatal("ordinary filesystem directory was accepted as a cgroup v2 root")
+	}
+}
+
 func TestConfigureCgroupAtRequiresRootDelegation(t *testing.T) {
 	root := newCgroupFixture(t)
 	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("memory"), 0644); err != nil {
