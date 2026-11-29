@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {
+      "name": "approved-web-image",
+      "action": "allow",
+      "imageReferences": [
+        "registry.example/team/web:1.0"
+      ],
+      "imageDigests": [
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "users": [
+        "1000:1000"
+      ],
+      "networkModes": [
+        "none"
+      ],
+      "allowedMountTargets": [
+        "/data"
+      ],
+      "requiredCapabilitiesDropped": [
+        "SYS_ADMIN",
+        "SYS_MODULE",
+        "NET_ADMIN",
+        "NET_RAW"
+      ],
+      "requireUserNamespace": true,
+      "requireNoNewPrivileges": true,
+      "requireReadOnlyRootfs": true,
+      "requireLandlock": true,
+      "requireSeccompProfile": "baseline",
+      "maxPublishedPorts": 0
+    }
+  ]
+}
