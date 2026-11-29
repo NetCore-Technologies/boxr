@@ -968,4 +968,4 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 940. AppArmor host LSM enabled-state diagnostics
 941. SELinux host enforcing and permissive diagnostics
 942. per-workload AppArmor and SELinux exec-boundary security transitions
-943. Docker Engine API and Compose security_opt map AppArmor and no-new-privileges without accepting weakening or unsupported host security policies
+943. Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies
