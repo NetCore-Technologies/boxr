@@ -79,12 +79,34 @@ func TestResolveContainerUserAtRejectsUnknownNamesAndMalformedIDs(t *testing.T) 
 }
 
 func TestIdentityDatabaseIsBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "passwd")
+	root := t.TempDir()
+	path := filepath.Join(root, "passwd")
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxIdentityDatabaseBytes+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readIdentityDatabase(path); err == nil {
+	if _, err := readIdentityDatabase(root, "passwd"); err == nil {
 		t.Fatal("oversized identity database was accepted")
+	}
+}
+
+func TestIdentityDatabaseRejectsPathsOutsideRootfs(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "host-passwd")
+	if err := os.WriteFile(outside, []byte("host:x:1000:1000::/root:/bin/sh\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "etc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "etc", "passwd")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	if _, err := readIdentityDatabase(root, filepath.Join("etc", "passwd")); err == nil {
+		t.Fatal("identity database symlink escaping the container rootfs was followed")
+	}
+	if _, err := readIdentityDatabase(root, filepath.Join("..", filepath.Base(outside))); err == nil {
+		t.Fatal("identity database path traversal was accepted")
 	}
 }
 
