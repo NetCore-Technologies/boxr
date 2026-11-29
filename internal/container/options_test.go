@@ -548,3 +548,25 @@ func TestNormalizeHealthcheckRejectsInvalidAndUnboundedConfig(t *testing.T) {
 		}
 	}
 }
+
+
+func TestOptionsValidateLSMExecutionLabels(t *testing.T) {
+	valid := Options{
+		AppArmorProfile: "container-default",
+		SELinuxLabel:    "system_u:system_r:container_t:s0:c123,c456",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid LSM execution labels rejected: %v", err)
+	}
+	for _, options := range []Options{
+		{AppArmorProfile: "profile name"},
+		{AppArmorProfile: "../escape"},
+		{SELinuxLabel: "container_t"},
+		{SELinuxLabel: "system_u:system_r::s0"},
+		{SELinuxLabel: "system_u:system_r:container_t:s0\n"},
+	} {
+		if err := options.Validate(); err == nil {
+			t.Errorf("invalid LSM execution configuration %#v unexpectedly passed validation", options)
+		}
+	}
+}
