@@ -146,3 +146,23 @@ func TestSeccompCustomPolicySubprocess(t *testing.T) {
 		t.Fatalf("custom seccomp child output: %s", output)
 	}
 }
+
+
+func FuzzBuildSeccompPolicyFilter(f *testing.F) {
+	f.Add(validSeccompPolicyJSON())
+	f.Add([]byte(`{"version":1,"architectures":["amd64","arm64"],"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2}]}]}`))
+	f.Add([]byte(`{"version":1,"defaultAction":"kill","syscalls":[{"names":["clone"],"action":"errno","args":[{"index":0,"op":"masked_eq","value":3,"mask":3}]}]}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		policy, err := DecodeSeccompPolicy(data)
+		if err != nil {
+			return
+		}
+		program, err := buildSeccompPolicyFilter(policy)
+		if err != nil {
+			return
+		}
+		if len(program) == 0 || len(program) > 4096 {
+			t.Fatalf("compiled seccomp filter has invalid instruction count %d", len(program))
+		}
+	})
+}
