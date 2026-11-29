@@ -11,26 +11,26 @@ import (
 func admissionFixture() AdmissionPolicy {
 	maxPorts := 2
 	return AdmissionPolicy{
-		Version: 1,
+		Version:       1,
 		DefaultAction: "deny",
-		Rules: []AdmissionRule{{
-			Name: "approved-web",
-			Action: "allow",
-			ImageReferences: []string{"registry.example/team/web:1.0"},
-			ImageDigests: []string{"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-			Users: []string{"1000:1000"},
-			NetworkModes: []string{"none"},
-			SecurityProfiles: []string{"untrusted"},
-			AllowedMountTargets: []string{"/data", "/run/secrets/db-password"},
+		Rules:         []AdmissionRule{{
+			Name:                        "approved-web",
+			Action:                      "allow",
+			ImageReferences:             []string{"registry.example/team/web:1.0"},
+			ImageDigests:                []string{"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			Users:                       []string{"1000:1000"},
+			NetworkModes:                []string{"none"},
+			SecurityProfiles:            []string{"untrusted"},
+			AllowedMountTargets:         []string{"/data", "/run/secrets/db-password"},
 			RequiredCapabilitiesDropped: []string{"SYS_ADMIN", "NET_RAW"},
-			RequireUserNamespace: true,
-			RequireNoNewPrivileges: true,
-			RequireReadOnlyRootFS: true,
-			RequireLandlock: true,
-			RequireSeccompProfile: "baseline",
-			RequireAppArmorProfile: "container-default",
-			RequireSELinuxLabel: true,
-			MaxPublishedPorts: &maxPorts,
+			RequireUserNamespace:        true,
+			RequireNoNewPrivileges:      true,
+			RequireReadOnlyRootFS:       true,
+			RequireLandlock:             true,
+			RequireSeccompProfile:       "baseline",
+			RequireAppArmorProfile:      "container-default",
+			RequireSELinuxLabel:         true,
+			MaxPublishedPorts:           &maxPorts,
 		}},
 	}
 }
@@ -38,21 +38,21 @@ func admissionFixture() AdmissionPolicy {
 func admissionRequestFixture() AdmissionRequest {
 	return AdmissionRequest{
 		ImageReference: "registry.example/team/web:1.0",
-		ImageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Options: Options{
-			User: "1000:1000",
-			NetworkMode: "none",
-			SecurityProfile: "untrusted",
-			UserNamespace: true,
-			NoNewPrivileges: true,
-			ReadOnlyRootFS: true,
-			Landlock: true,
-			SeccompProfile: "baseline",
-			AppArmorProfile: "container-default",
-			SELinuxLabel: "system_u:system_r:container_t:s0",
+		ImageDigest:    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Options:        Options{
+			User:             "1000:1000",
+			NetworkMode:      "none",
+			SecurityProfile:  "untrusted",
+			UserNamespace:    true,
+			NoNewPrivileges:  true,
+			ReadOnlyRootFS:   true,
+			Landlock:         true,
+			SeccompProfile:   "baseline",
+			AppArmorProfile:  "container-default",
+			SELinuxLabel:     "system_u:system_r:container_t:s0",
 			DropCapabilities: []string{"CAP_SYS_ADMIN", "NET_RAW"},
-			BindMounts: []BindMount{{Source: "/srv/data", Target: "/data"}},
-			SecretMounts: []SecretMount{{Name: "db-password"}},
+			BindMounts:       []BindMount{{Source: "/srv/data", Target: "/data"}},
+			SecretMounts:     []SecretMount{{Name: "db-password"}},
 		},
 	}
 }
@@ -88,9 +88,9 @@ func TestAdmissionPolicyDefaultDenyAndDenyPrecedence(t *testing.T) {
 
 func TestAdmissionPolicyDefaultAllowAndMatchingDeny(t *testing.T) {
 	policy := AdmissionPolicy{
-		Version: 1,
+		Version:       1,
 		DefaultAction: "allow",
-		Rules: []AdmissionRule{{Name: "block-host-network", Action: "deny", NetworkModes: []string{"host"}}},
+		Rules:         []AdmissionRule{{Name: "block-host-network", Action: "deny", NetworkModes: []string{"host"}}},
 	}
 	request := AdmissionRequest{Options: Options{NetworkMode: "none"}}
 	if decision := policy.Evaluate(request); !decision.Allowed {
@@ -104,19 +104,19 @@ func TestAdmissionPolicyDefaultAllowAndMatchingDeny(t *testing.T) {
 
 func TestAdmissionPolicyConditionsFailClosed(t *testing.T) {
 	tests := map[string]func(*AdmissionRequest){
-		"wrong user": func(r *AdmissionRequest) { r.Options.User = "0" },
-		"wrong network": func(r *AdmissionRequest) { r.Options.NetworkMode = "bridge" },
-		"missing user namespace": func(r *AdmissionRequest) { r.Options.UserNamespace = false },
+		"wrong user":                func(r *AdmissionRequest) { r.Options.User = "0" },
+		"wrong network":             func(r *AdmissionRequest) { r.Options.NetworkMode = "bridge" },
+		"missing user namespace":    func(r *AdmissionRequest) { r.Options.UserNamespace = false },
 		"missing no-new-privileges": func(r *AdmissionRequest) { r.Options.NoNewPrivileges = false },
-		"writable rootfs": func(r *AdmissionRequest) { r.Options.ReadOnlyRootFS = false },
-		"missing Landlock": func(r *AdmissionRequest) { r.Options.Landlock = false },
-		"wrong seccomp": func(r *AdmissionRequest) { r.Options.SeccompProfile = "" },
-		"missing AppArmor": func(r *AdmissionRequest) { r.Options.AppArmorProfile = "" },
-		"missing SELinux": func(r *AdmissionRequest) { r.Options.SELinuxLabel = "" },
-		"extra mount": func(r *AdmissionRequest) { r.Options.TmpfsMounts = []TmpfsMount{{Target: "/tmp"}} },
-		"missing capability drop": func(r *AdmissionRequest) { r.Options.DropCapabilities = []string{"NET_RAW"} },
-		"too many ports": func(r *AdmissionRequest) { r.Options.PublishedPorts = []PortMapping{{HostPort: 8080, ContainerPort: 80}, {HostPort: 8443, ContainerPort: 443}, {HostPort: 9000, ContainerPort: 9000}} },
-		"wrong digest": func(r *AdmissionRequest) { r.ImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+		"writable rootfs":           func(r *AdmissionRequest) { r.Options.ReadOnlyRootFS = false },
+		"missing Landlock":          func(r *AdmissionRequest) { r.Options.Landlock = false },
+		"wrong seccomp":             func(r *AdmissionRequest) { r.Options.SeccompProfile = "" },
+		"missing AppArmor":          func(r *AdmissionRequest) { r.Options.AppArmorProfile = "" },
+		"missing SELinux":           func(r *AdmissionRequest) { r.Options.SELinuxLabel = "" },
+		"extra mount":               func(r *AdmissionRequest) { r.Options.TmpfsMounts = []TmpfsMount{{Target: "/tmp"}} },
+		"missing capability drop":   func(r *AdmissionRequest) { r.Options.DropCapabilities = []string{"NET_RAW"} },
+		"too many ports":            func(r *AdmissionRequest) { r.Options.PublishedPorts = []PortMapping{{HostPort: 8080, ContainerPort: 80}, {HostPort: 8443, ContainerPort: 443}, {HostPort: 9000, ContainerPort: 9000}} },
+		"wrong digest":              func(r *AdmissionRequest) { r.ImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -132,17 +132,17 @@ func TestAdmissionPolicyConditionsFailClosed(t *testing.T) {
 func TestAdmissionPolicyValidateRejectsUnsafeRules(t *testing.T) {
 	tests := map[string]AdmissionPolicy{
 		"unsupported version": {Version: 2, DefaultAction: "deny"},
-		"bad default action": {Version: 1, DefaultAction: "permit"},
-		"bad rule name": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "../bad", Action: "deny"}}},
+		"bad default action":  {Version: 1, DefaultAction: "permit"},
+		"bad rule name":       {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "../bad", Action: "deny"}}},
 		"duplicate rule name": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow"}, {Name: "one", Action: "deny"}}},
-		"bad rule action": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "audit"}}},
-		"bad digest": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", ImageDigests: []string{"sha256:xyz"}}}},
-		"bad user selector": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", Users: []string{"root user"}}}},
-		"bad mount target": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", AllowedMountTargets: []string{"/tmp/../etc"}}}},
-		"bad capability": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequiredCapabilitiesDropped: []string{"NOT_A_CAP"}}}},
-		"bad seccomp": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequireSeccompProfile: "unconfined"}}},
-		"bad port maximum": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", MaxPublishedPorts: intPointer(-1)}}},
-		"too many rules": {Version: 1, DefaultAction: "deny", Rules: make([]AdmissionRule, MaxAdmissionRules+1)},
+		"bad rule action":     {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "audit"}}},
+		"bad digest":          {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", ImageDigests: []string{"sha256:xyz"}}}},
+		"bad user selector":   {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", Users: []string{"root user"}}}},
+		"bad mount target":    {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", AllowedMountTargets: []string{"/tmp/../etc"}}}},
+		"bad capability":      {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequiredCapabilitiesDropped: []string{"NOT_A_CAP"}}}},
+		"bad seccomp":         {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequireSeccompProfile: "unconfined"}}},
+		"bad port maximum":    {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", MaxPublishedPorts: intPointer(-1)}}},
+		"too many rules":      {Version: 1, DefaultAction: "deny", Rules: make([]AdmissionRule, MaxAdmissionRules+1)},
 	}
 	for name, policy := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -193,10 +193,10 @@ func TestLoadAdmissionPolicyRejectsSymlinkWritableAndMalformedFiles(t *testing.T
 	}
 
 	for name, data := range map[string][]byte{
-		"duplicate key": []byte("{\"version\":1,\"version\":1,\"defaultAction\":\"deny\",\"rules\":[]}"),
-		"unknown field": []byte("{\"version\":1,\"defaultAction\":\"deny\",\"rules\":[],\"unsafe\":true}"),
+		"duplicate key":  []byte("{\"version\":1,\"version\":1,\"defaultAction\":\"deny\",\"rules\":[]}"),
+		"unknown field":  []byte("{\"version\":1,\"defaultAction\":\"deny\",\"rules\":[],\"unsafe\":true}"),
 		"trailing value": []byte("{\"version\":1,\"defaultAction\":\"deny\",\"rules\":[]} {}"),
-		"invalid json": []byte("{\"version\":"),
+		"invalid json":   []byte("{\"version\":"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(directory, strings.ReplaceAll(name, " ", "-")+".json")
