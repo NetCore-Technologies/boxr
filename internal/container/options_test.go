@@ -601,3 +601,21 @@ func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
 		}
 	}
 }
+
+
+func TestOptionsValidateAdmissionPolicyPath(t *testing.T) {
+	valid := Options{AdmissionPolicyPath: "/etc/boxr/admission.json"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("clean absolute admission policy path rejected: %v", err)
+	}
+	for _, path := range []string{
+		"relative.json",
+		"/etc/boxr/../policy.json",
+		"/etc/boxr/policy.json ",
+		"/etc/boxr/policy\x00.json",
+	} {
+		if err := (Options{AdmissionPolicyPath: path}).Validate(); err == nil {
+			t.Errorf("unsafe admission policy path %q was accepted", path)
+		}
+	}
+}
