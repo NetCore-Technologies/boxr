@@ -35,6 +35,11 @@ func TestLandlockFilesystemRightsAreABICompatible(t *testing.T) {
 
 func TestNormalizeLandlockWritablePaths(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
+	for _, directory := range []string{root, filepath.Join(root, "tmp"), filepath.Join(root, "var", "cache")} {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	paths, err := normalizeLandlockWritablePaths(root, []string{
 		filepath.Join(root, "tmp"),
 		filepath.Join(root, "var", "cache"),
@@ -47,9 +52,14 @@ func TestNormalizeLandlockWritablePaths(t *testing.T) {
 	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
 		t.Fatalf("normalized paths = %#v, want %#v", paths, want)
 	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
 	for _, unsafe := range []string{
 		"relative",
 		filepath.Join(root, "..", "outside"),
+		filepath.Join(root, "escape"),
 		root,
 	} {
 		if _, err := normalizeLandlockWritablePaths(root, []string{unsafe}); err == nil {
