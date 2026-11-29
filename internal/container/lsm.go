@@ -18,7 +18,7 @@ func validateAppArmorProfileName(name string) error {
 		if !valid {
 			return fmt.Errorf("contains an unsupported character")
 		}
-		if index == 0 && !(character == ':' || character == '_' ||
+		if index == 0 && !(character == ':' || character == '_' || character == '/' ||
 			character >= 'a' && character <= 'z' ||
 			character >= 'A' && character <= 'Z' ||
 			character >= '0' && character <= '9') {
