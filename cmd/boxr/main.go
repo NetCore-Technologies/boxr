@@ -4353,7 +4353,7 @@ func runDeploy(args []string, stdout, stderr io.Writer) int {
 			return code
 		}
 		if err := validateDeploymentSecretSources(file, plan); err != nil {
-			fmt.Fprintf(stderr, "boxr deploy up: %v\\n", err)
+			fmt.Fprintf(stderr, "boxr deploy up: %v\n", err)
 			return 1
 		}
 		if plan.Name == "" {
