@@ -50,7 +50,14 @@ func childProcessEnvironment(options Options, inherited []string) []string {
 // it to resolve a command in the configured rootfs. All other overrides are
 // applied only to the eventual workload environment.
 func helperProcessEnvironment(options Options, inherited []string) []string {
-	environment := append([]string(nil), inherited...)
+	environment := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && name == "BOXR_ADMISSION_POLICY" {
+			continue
+		}
+		environment = append(environment, entry)
+	}
 	if options.ClearEnv {
 		environment = []string{
 			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
