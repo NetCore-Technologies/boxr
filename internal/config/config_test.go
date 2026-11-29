@@ -259,7 +259,7 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 		t.Fatal("schema does not describe Landlock")
 	}
 	var bindMounts struct {
-		Items struct {
+		Items    struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		} `json:"items"`
 	}
@@ -319,7 +319,6 @@ func TestJSONSchemaDescribesLSMExecutionLabels(t *testing.T) {
 	}
 }
 
-
 func TestConfigLoadsSecretNamesWithoutHostSourcePaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "secrets-run.json")
 	data := []byte(`{
@@ -370,7 +369,7 @@ func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
 	var secrets struct {
 		MaxItems int `json:"maxItems"`
 		Items struct {
-			Required []string `json:"required"`
+			Required   []string                   `json:"required"`
 			Properties map[string]json.RawMessage `json:"properties"`
 		} `json:"items"`
 	}
