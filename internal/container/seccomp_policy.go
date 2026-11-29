@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	MaxSeccompPolicyBytes = 1 << 20
-	maxSeccompRules       = 256
-	maxSeccompNamesPerRule = 32
+	MaxSeccompPolicyBytes   = 1 << 20
+	maxSeccompRules         = 256
+	maxSeccompNamesPerRule  = 32
 	maxSeccompArgumentRules = 6
 )
 
@@ -24,9 +24,9 @@ type SeccompPolicy struct {
 }
 
 type SeccompSyscallRule struct {
-	Names  []string             `json:"names"`
-	Action string               `json:"action"`
-	Args   []SeccompArgRule     `json:"args,omitempty"`
+	Names  []string         `json:"names"`
+	Action string           `json:"action"`
+	Args   []SeccompArgRule `json:"args,omitempty"`
 }
 
 type SeccompArgRule struct {
