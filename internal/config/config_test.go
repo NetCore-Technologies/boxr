@@ -229,6 +229,9 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	if _, ok := options.Properties["publishedPorts"]; !ok {
 		t.Fatal("schema does not describe publishedPorts")
 	}
+	if _, ok := options.Properties["landlock"]; !ok {
+		t.Fatal("schema does not describe Landlock")
+	}
 	var bindMounts struct {
 		Items struct {
 			Properties map[string]json.RawMessage `json:"properties"`
