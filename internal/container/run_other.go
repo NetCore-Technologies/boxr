@@ -4,6 +4,7 @@ package container
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 )
 
@@ -26,6 +27,22 @@ func RunWithSecrets(command string, args []string, options Options, sources []Se
 
 func ValidateSecretSources(mounts []SecretMount, sources []SecretSource) error {
 	return fmt.Errorf("descriptor-backed secrets require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func RunWithSealedSecrets(command string, args []string, options Options, files []*os.File, hooks Hooks) error {
+	return fmt.Errorf("sealed secret descriptor execution requires Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func OpenSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File, error) {
+	return nil, fmt.Errorf("sealed secret descriptors require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func OpenInheritedSecretFiles(mounts []SecretMount, firstFD int) ([]*os.File, error) {
+	return nil, fmt.Errorf("inherited secret descriptors require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func ValidateSealedSecretFiles(mounts []SecretMount, files []*os.File) error {
+	return fmt.Errorf("sealed secret descriptor validation requires Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 
 // Init is unreachable on unsupported platforms; it exists to keep the shared
