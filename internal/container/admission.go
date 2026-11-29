@@ -156,6 +156,9 @@ func (policy AdmissionPolicy) Validate() error {
 		if rule.Action != "allow" && rule.Action != "deny" {
 			return fmt.Errorf("admission rule %q action must be allow or deny", rule.Name)
 		}
+		if policy.DefaultAction == "deny" && rule.Action == "allow" && !admissionRuleHasConditions(rule) {
+			return fmt.Errorf("admission rule %q is an unconditional allow under defaultAction deny", rule.Name)
+		}
 		if err := validateAdmissionStringList("imageReferences", rule.ImageReferences, 256); err != nil {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
 		}
@@ -179,9 +182,17 @@ func (policy AdmissionPolicy) Validate() error {
 			if admissionHasControlOrSpace(user) {
 				return fmt.Errorf("admission rule %q has an invalid user selector", rule.Name)
 			}
+			if err := ValidateUserSpec(user); err != nil {
+				return fmt.Errorf("admission rule %q has invalid user selector %q: %w", rule.Name, user, err)
+			}
 		}
 		if err := validateAdmissionStringList("networkModes", rule.NetworkModes, 64); err != nil {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
+		}
+		for _, mode := range rule.NetworkModes {
+			if mode != "host" && mode != "none" && mode != "bridge" {
+				return fmt.Errorf("admission rule %q uses unsupported network mode %q", rule.Name, mode)
+			}
 		}
 		if err := validateAdmissionStringList("securityProfiles", rule.SecurityProfiles, 64); err != nil {
 			return fmt.Errorf("admission rule %q: %w", rule.Name, err)
@@ -221,6 +232,24 @@ func (policy AdmissionPolicy) Validate() error {
 		}
 	}
 	return nil
+}
+
+func admissionRuleHasConditions(rule AdmissionRule) bool {
+	return len(rule.ImageReferences) > 0 ||
+		len(rule.ImageDigests) > 0 ||
+		len(rule.Users) > 0 ||
+		len(rule.NetworkModes) > 0 ||
+		len(rule.SecurityProfiles) > 0 ||
+		len(rule.AllowedMountTargets) > 0 ||
+		len(rule.RequiredCapabilitiesDropped) > 0 ||
+		rule.RequireUserNamespace ||
+		rule.RequireNoNewPrivileges ||
+		rule.RequireReadOnlyRootFS ||
+		rule.RequireLandlock ||
+		rule.RequireSeccompProfile != "" ||
+		rule.RequireAppArmorProfile != "" ||
+		rule.RequireSELinuxLabel ||
+		rule.MaxPublishedPorts != nil
 }
 
 func validateAdmissionStringList(name string, values []string, maxLength int) error {
