@@ -234,7 +234,10 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	_ = optionsReader.Close()
 	optionsWritten, writeErr := optionsWriter.Write(encodedOptions)
 	closeOptionsErr := optionsWriter.Close()
-	if writeErr != nil || closeOptionsErr != nil || optionsWritten != len(encodedOptions) {
+	if optionsWritten != len(encodedOptions) && writeErr == nil {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr != nil || closeOptionsErr != nil {
 		_ = readyWriter.Close()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
