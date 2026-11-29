@@ -87,24 +87,60 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 // memfd descriptors. Secret source paths and bytes are never serialized into
 // Options, helper argv, or the helper's environment.
 func RunWithSecrets(command string, args []string, options Options, sources []SecretSource, hooks Hooks) error {
+	secretFiles, err := openSecretSources(options.SecretMounts, sources)
+	if err != nil {
+		return fmt.Errorf("prepare container secrets: %w", err)
+	}
+	return runWithSecretFiles(command, args, options, secretFiles, hooks)
+}
+
+// RunWithSealedSecrets starts a workload using already-snapshotted secret
+// memfds. It is used by local Engine API adapters that must hand secret
+// descriptors across a create/start boundary without persisting source paths.
+func RunWithSealedSecrets(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks) error {
+	if err := ValidateSealedSecretFiles(options.SecretMounts, secretFiles); err != nil {
+		for _, file := range secretFiles {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
+		return fmt.Errorf("validate inherited container secrets: %w", err)
+	}
+	return runWithSecretFiles(command, args, options, secretFiles, hooks)
+}
+
+func runWithSecretFiles(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks) error {
 	if command == "" {
+		for _, file := range secretFiles {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
 		return fmt.Errorf("command cannot be empty")
 	}
 
 	executable, err := os.Executable()
 	if err != nil {
+		for _, file := range secretFiles {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
 		return fmt.Errorf("locate boxr executable: %w", err)
 	}
 	if err := options.Validate(); err != nil {
+		for _, file := range secretFiles {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
 		return fmt.Errorf("invalid container options: %w", err)
-	}
-	secretFiles, err := openSecretSources(options.SecretMounts, sources)
-	if err != nil {
-		return fmt.Errorf("prepare container secrets: %w", err)
 	}
 	closeSecretFiles := func() {
 		for _, file := range secretFiles {
-			_ = file.Close()
+			if file != nil {
+				_ = file.Close()
+			}
 		}
 		secretFiles = nil
 	}
