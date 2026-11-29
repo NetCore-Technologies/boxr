@@ -3,7 +3,6 @@
 package container
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +28,8 @@ func Run(command string, args []string, options Options) error {
 	return RunWithHooks(command, args, options, Hooks{})
 }
 
+const maxRuntimeOptionsBytes = 1 << 20
+
 func childProcessEnvironment(options Options, inherited []string) []string {
 	if options.ClearEnv {
 		defaults := []string{
@@ -41,7 +42,40 @@ func childProcessEnvironment(options Options, inherited []string) []string {
 	if len(options.Env) > 0 {
 		return mergeEnvironment(inherited, options.Env)
 	}
-	return nil
+	return append([]string(nil), inherited...)
+}
+
+// helperProcessEnvironment keeps user-supplied runtime variables out of the
+// namespace helper. Only PATH is copied from Options.Env because Init may need
+// it to resolve a command in the configured rootfs. All other overrides are
+// applied only to the eventual workload environment.
+func helperProcessEnvironment(options Options, inherited []string) []string {
+	environment := append([]string(nil), inherited...)
+	if options.ClearEnv {
+		environment = []string{
+			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"HOME=/root",
+			"LANG=C.UTF-8",
+		}
+	}
+	for _, value := range options.Env {
+		name, _, ok := strings.Cut(value, "=")
+		if ok && name == "PATH" {
+			environment = mergeEnvironment(environment, []string{value})
+		}
+	}
+	return environment
+}
+
+func readRuntimeOptions(input io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(input, maxRuntimeOptionsBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read runtime options: %w", err)
+	}
+	if len(data) > maxRuntimeOptionsBytes {
+		return nil, fmt.Errorf("runtime options exceed the %d-byte limit", maxRuntimeOptionsBytes)
+	}
+	return data, nil
 }
 
 // RunWithHooks is Run with host-side lifecycle callbacks for state tracking.
@@ -76,6 +110,12 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	if err != nil {
 		return fmt.Errorf("create runtime synchronization pipe: %w", err)
 	}
+	optionsReader, optionsWriter, err := os.Pipe()
+	if err != nil {
+		_ = readyReader.Close()
+		_ = readyWriter.Close()
+		return fmt.Errorf("create private runtime options pipe: %w", err)
+	}
 
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2)
@@ -84,13 +124,24 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	if err != nil {
 		_ = readyReader.Close()
 		_ = readyWriter.Close()
+		_ = optionsReader.Close()
+		_ = optionsWriter.Close()
 		return fmt.Errorf("encode runtime options: %w", err)
 	}
-	helperArgs := []string{"__boxr-init", base64.RawURLEncoding.EncodeToString(encodedOptions), resolvedCommand}
+	if len(encodedOptions) > maxRuntimeOptionsBytes {
+		_ = readyReader.Close()
+		_ = readyWriter.Close()
+		_ = optionsReader.Close()
+		_ = optionsWriter.Close()
+		return fmt.Errorf("runtime options exceed the %d-byte limit", maxRuntimeOptionsBytes)
+	}
+	// Runtime options travel through an anonymous inherited pipe, not argv.
+	// The helper's fd 3 remains the startup barrier and fd 4 carries the JSON.
+	helperArgs := []string{"__boxr-init", resolvedCommand}
 	helperArgs = append(helperArgs, args...)
 	cmd := exec.Command(executable, helperArgs...)
-	cmd.ExtraFiles = []*os.File{readyReader}
-	cmd.Env = childProcessEnvironment(options, os.Environ())
+	cmd.ExtraFiles = []*os.File{readyReader, optionsReader}
+	cmd.Env = helperProcessEnvironment(options, os.Environ())
 	cloneFlags := uintptr(syscall.CLONE_NEWPID | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC)
 	if options.NetworkMode == "none" || options.NetworkMode == "bridge" {
 		cloneFlags |= syscall.CLONE_NEWNET
@@ -109,6 +160,8 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 		if err != nil {
 			_ = readyReader.Close()
 			_ = readyWriter.Close()
+			_ = optionsReader.Close()
+			_ = optionsWriter.Close()
 			return fmt.Errorf("start isolated process with controlling PTY (root or appropriate namespace capabilities are required): %w", err)
 		}
 		output := hooks.Stdout
@@ -143,6 +196,8 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 			if err := hooks.OnTTYReady(resize); err != nil {
 				_ = readyReader.Close()
 				_ = readyWriter.Close()
+				_ = optionsReader.Close()
+				_ = optionsWriter.Close()
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 				_ = finishRuntimePTY(terminal, terminalOutputDone)
@@ -170,10 +225,22 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 		if err := cmd.Start(); err != nil {
 			_ = readyReader.Close()
 			_ = readyWriter.Close()
+			_ = optionsReader.Close()
+			_ = optionsWriter.Close()
 			return fmt.Errorf("start isolated process (root or appropriate namespace capabilities are required): %w", err)
 		}
 	}
 	_ = readyReader.Close()
+	_ = optionsReader.Close()
+	optionsWritten, writeErr := optionsWriter.Write(encodedOptions)
+	closeOptionsErr := optionsWriter.Close()
+	if writeErr != nil || closeOptionsErr != nil || optionsWritten != len(encodedOptions) {
+		_ = readyWriter.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = finishRuntimePTY(terminal, terminalOutputDone)
+		return fmt.Errorf("send private runtime options to helper: %w", errors.Join(writeErr, closeOptionsErr))
+	}
 	if options.UserNamespace {
 		if err := configureUserNamespace(cmd.Process.Pid); err != nil {
 			_ = readyWriter.Close()
@@ -310,12 +377,17 @@ func finishRuntimePTY(terminal *os.File, outputDone <-chan error) error {
 // Init is the hidden PID-1 entrypoint used by Run. It is exported only because
 // the CLI entrypoint and runtime live in separate Go packages.
 func Init(args []string) error {
-	if len(args) < 2 {
+	if len(args) < 1 {
 		return fmt.Errorf("invalid internal init arguments")
 	}
-	encoded, err := base64.RawURLEncoding.DecodeString(args[0])
-	if err != nil {
-		return fmt.Errorf("decode runtime options: %w", err)
+	optionsPipe := os.NewFile(4, "boxr-options")
+	if optionsPipe == nil {
+		return fmt.Errorf("runtime options pipe is unavailable")
+	}
+	encoded, readErr := readRuntimeOptions(optionsPipe)
+	closeErr := optionsPipe.Close()
+	if readErr != nil || closeErr != nil {
+		return fmt.Errorf("receive private runtime options: %w", errors.Join(readErr, closeErr))
 	}
 	var options Options
 	if err := json.Unmarshal(encoded, &options); err != nil {
@@ -426,7 +498,7 @@ func Init(args []string) error {
 			return fmt.Errorf("apply seccomp profile %q: %w", options.SeccompProfile, err)
 		}
 	}
-	commandArgs := args[1:]
+	commandArgs := args
 	if options.RootFS != "" {
 		resolved, err := exec.LookPath(commandArgs[0])
 		if err != nil {
@@ -434,7 +506,7 @@ func Init(args []string) error {
 		}
 		commandArgs[0] = resolved
 	}
-	return runAsInit(commandArgs, signals)
+	return runAsInitWithEnv(commandArgs, signals, childProcessEnvironment(options, os.Environ()))
 }
 
 func setupRootFS(options Options) error {
@@ -810,11 +882,15 @@ func bringLoopbackUp() error {
 // child. It forwards signals and reaps exited children, avoiding the special
 // signal semantics and zombie accumulation of executing the workload as PID 1.
 func runAsInit(commandArgs []string, signals <-chan os.Signal) error {
+	return runAsInitWithEnv(commandArgs, signals, os.Environ())
+}
+
+func runAsInitWithEnv(commandArgs []string, signals <-chan os.Signal, environment []string) error {
 	if len(commandArgs) == 0 {
 		return fmt.Errorf("workload command is missing")
 	}
 	pid, err := syscall.ForkExec(commandArgs[0], commandArgs, &syscall.ProcAttr{
-		Env:   os.Environ(),
+		Env:   environment,
 		Files: []uintptr{os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd()},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	})
