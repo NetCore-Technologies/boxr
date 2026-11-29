@@ -896,6 +896,12 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		fmt.Fprintln(stderr, "boxr create: descriptor-backed secrets are supplied at run time; use boxr run --secret")
 		return 2
 	}
+	if len(secretSources) > 0 {
+		if err := container.ValidateSecretSources(opts.SecretMounts, secretSources); err != nil {
+			fmt.Fprintf(stderr, "boxr run: secret source validation: %v\n", err)
+			return 2
+		}
+	}
 	if createOnly {
 		// The record keeps runtime-only mount settings, while the private
 		// sidecar is a safe bootstrap config that can be loaded before the
