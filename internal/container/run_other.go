@@ -15,7 +15,13 @@ func Run(command string, args []string, options Options) error {
 
 // RunWithHooks preserves a consistent API on non-Linux systems.
 func RunWithHooks(command string, args []string, options Options, hooks Hooks) error {
-	return fmt.Errorf("container isolation requires Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
+	return RunWithSecrets(command, args, options, nil, hooks)
+}
+
+// RunWithSecrets keeps the cross-platform API available; descriptor-backed
+// Linux secret injection cannot be emulated safely on other host platforms.
+func RunWithSecrets(command string, args []string, options Options, sources []SecretSource, hooks Hooks) error {
+	return fmt.Errorf("container isolation and descriptor-backed secrets require Linux; current platform is %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 
 // Init is unreachable on unsupported platforms; it exists to keep the shared
