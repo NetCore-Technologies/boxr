@@ -569,3 +569,36 @@ func TestOptionsValidateLSMExecutionLabels(t *testing.T) {
 		}
 	}
 }
+
+
+func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
+	valid := Options{
+		RootFS:       "/tmp/rootfs",
+		SecretMounts: []SecretMount{{Name: "db-password"}, {Name: "api.token_1"}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid secret mounts rejected: %v", err)
+	}
+	invalid := []Options{
+		{SecretMounts: []SecretMount{{Name: "token"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "../escape"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "nested/name"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "same"}, {Name: "same"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: make([]SecretMount, MaxSecretMounts+1)},
+		{
+			RootFS: "/tmp/rootfs",
+			SecretMounts: []SecretMount{{Name: "token"}},
+			BindMounts: []BindMount{{Source: "/tmp/source", Target: "/run"}},
+		},
+		{
+			RootFS: "/tmp/rootfs",
+			SecretMounts: []SecretMount{{Name: "token"}},
+			TmpfsMounts: []TmpfsMount{{Target: "/run/secrets/override"}},
+		},
+	}
+	for index, options := range invalid {
+		if err := options.Validate(); err == nil {
+			t.Errorf("invalid secret configuration %d unexpectedly passed: %#v", index, options)
+		}
+	}
+}
