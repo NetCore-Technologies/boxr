@@ -4480,3 +4480,18 @@ func TestCreateFlagTakesValueRecognizesUser(t *testing.T) {
 	}
 }
 
+func TestBuildRunPlanCountsIDMappedBindMounts(t *testing.T) {
+	plan := buildRunPlan([]string{"/bin/true"}, container.Options{
+		UserNamespace: true,
+		RootFS:        "/srv/rootfs",
+		BindMounts: []container.BindMount{
+			{Source: "/srv/data", Target: "/data", IDMapped: true},
+			{Source: "/srv/config", Target: "/etc/config"},
+			{Source: "/srv/cache", Target: "/cache", IDMapped: true, ReadOnly: true},
+		},
+	})
+	if plan.BindMountCount != 3 || plan.IDMappedBindMountCount != 2 {
+		t.Fatalf("run plan mount counts = total %d, idmapped %d; want 3 and 2", plan.BindMountCount, plan.IDMappedBindMountCount)
+	}
+}
+
