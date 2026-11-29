@@ -216,6 +216,33 @@ func TestPackRejectsDestinationThroughSymlinkedPaths(t *testing.T) {
 	}
 }
 
+func FuzzCleanArchiveName(f *testing.F) {
+	for _, seed := range []string{
+		"etc/passwd", "usr/bin/tool", "./etc/os-release", ".", "./",
+		"", "/", "/etc/passwd", "../escape", "etc/../../host",
+		"nested/../escape", "a//b", "a:b", "a\\b", "nul\x00byte",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		clean, err := cleanArchiveName(name)
+		if err != nil {
+			return
+		}
+		if clean == "" || clean == "." || !filepath.IsLocal(filepath.FromSlash(clean)) {
+			t.Fatalf("accepted archive path is not a local file: input=%q clean=%q", name, clean)
+		}
+		if filepath.ToSlash(filepath.Clean(filepath.FromSlash(clean))) != clean {
+			t.Fatalf("accepted archive path is not canonical: input=%q clean=%q", name, clean)
+		}
+		for _, component := range strings.Split(clean, "/") {
+			if component == "" || component == "." || component == ".." || strings.ContainsAny(component, ":\\\x00") {
+				t.Fatalf("accepted archive path has unsafe component: input=%q clean=%q component=%q", name, clean, component)
+			}
+		}
+	})
+}
+
 type tarEntry struct {
 	name string
 	kind byte
