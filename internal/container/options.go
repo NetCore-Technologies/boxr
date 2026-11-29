@@ -62,7 +62,7 @@ type Options struct {
 	UserNamespace       bool               `json:"userNamespace,omitempty"`
 	NoNewPrivileges     bool               `json:"noNewPrivileges,omitempty"`
 	SeccompProfile      string             `json:"seccompProfile,omitempty"`
-	SeccompPolicy       *SeccompPolicy      `json:"seccompPolicy,omitempty"`
+	SeccompPolicy       *SeccompPolicy     `json:"seccompPolicy,omitempty"`
 	DropCapabilities    []string           `json:"dropCapabilities,omitempty"`
 }
 
