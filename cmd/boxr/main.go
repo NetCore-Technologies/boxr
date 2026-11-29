@@ -3943,6 +3943,7 @@ var implementedFeatures = []string{
 	"Dockerfile SHELL instructions persist the selected shell in OCI image config and apply inherited shell arrays to shell-form RUN CMD and ENTRYPOINT across build stages",
 	"Dockerfile COPY --chown applies validated numeric UID:GID ownership to copied files directories and symlinks without following links",
 	"Docker bridge network discovery maps container IDs names and endpoint aliases into private managed /etc/hosts files refreshed in place on attach and detach",
+	"versioned custom seccomp profiles with argument-aware filters and strict schema validation",
 }
 
 func printFeatures(stdout io.Writer) {
