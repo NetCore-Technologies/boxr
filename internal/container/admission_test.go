@@ -131,18 +131,20 @@ func TestAdmissionPolicyConditionsFailClosed(t *testing.T) {
 
 func TestAdmissionPolicyValidateRejectsUnsafeRules(t *testing.T) {
 	tests := map[string]AdmissionPolicy{
-		"unsupported version": {Version: 2, DefaultAction: "deny"},
-		"bad default action":  {Version: 1, DefaultAction: "permit"},
-		"bad rule name":       {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "../bad", Action: "deny"}}},
-		"duplicate rule name": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow"}, {Name: "one", Action: "deny"}}},
-		"bad rule action":     {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "audit"}}},
-		"bad digest":          {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", ImageDigests: []string{"sha256:xyz"}}}},
-		"bad user selector":   {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", Users: []string{"root user"}}}},
-		"bad mount target":    {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", AllowedMountTargets: []string{"/tmp/../etc"}}}},
-		"bad capability":      {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequiredCapabilitiesDropped: []string{"NOT_A_CAP"}}}},
-		"bad seccomp":         {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequireSeccompProfile: "unconfined"}}},
-		"bad port maximum":    {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", MaxPublishedPorts: intPointer(-1)}}},
-		"too many rules":      {Version: 1, DefaultAction: "deny", Rules: make([]AdmissionRule, MaxAdmissionRules+1)},
+		"unsupported version":            {Version: 2, DefaultAction: "deny"},
+		"bad default action":             {Version: 1, DefaultAction: "permit"},
+		"unconditional allow under deny": {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "allow-all", Action: "allow"}}},
+		"unsupported network mode":       {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "deny", NetworkModes: []string{"macvlan"}}}},
+		"bad rule name":                  {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "../bad", Action: "deny"}}},
+		"duplicate rule name":            {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow"}, {Name: "one", Action: "deny"}}},
+		"bad rule action":                {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "audit"}}},
+		"bad digest":                     {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", ImageDigests: []string{"sha256:xyz"}}}},
+		"bad user selector":              {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", Users: []string{"root user"}}}},
+		"bad mount target":               {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", AllowedMountTargets: []string{"/tmp/../etc"}}}},
+		"bad capability":                 {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequiredCapabilitiesDropped: []string{"NOT_A_CAP"}}}},
+		"bad seccomp":                    {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", RequireSeccompProfile: "unconfined"}}},
+		"bad port maximum":               {Version: 1, DefaultAction: "deny", Rules: []AdmissionRule{{Name: "one", Action: "allow", MaxPublishedPorts: intPointer(-1)}}},
+		"too many rules":                 {Version: 1, DefaultAction: "deny", Rules: make([]AdmissionRule, MaxAdmissionRules+1)},
 	}
 	for name, policy := range tests {
 		t.Run(name, func(t *testing.T) {
