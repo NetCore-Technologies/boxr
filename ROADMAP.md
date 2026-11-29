@@ -123,6 +123,19 @@ The current capability catalogue in [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX
 - **BX-1000 — Policy-as-code admission and runtime enforcement through OPA or CEL with explainable decisions.**
 
 
+## Implementation progress — P0 security foundation
+
+This section records implementation evidence separately from the future-state feature catalogue. A feature remains in progress wherever privileged host integration, filesystem compatibility coverage, or adversarial acceptance evidence is still outstanding.
+
+| Roadmap ID | Capability | Current implementation state | Remaining acceptance work |
+|---|---|---|---|
+| BX-0939 | Rootless execution and delegated cgroup v2 | Private user-namespace startup, startup barrier, caller identity mapping, and opt-in `BOXR_CGROUP_ROOT` with cgroup-v2 filesystem validation and delegated-controller activation are implemented. | Exercise rootless workload startup and lifecycle against provisioned `/etc/subuid`, `/etc/subgid`, trusted helpers, and a real delegated cgroup-v2 subtree on supported distributions. |
+| BX-0940 | Subordinate UID/GID ranges | Bounded, overflow-safe, non-overlapping multi-range parsing; trusted `newuidmap`/`newgidmap` helper validation; mapping installation; and active-map identity checks are implemented and covered by unit/fuzz tests. | Add host-provisioned end-to-end mapping tests and distribution-specific helper/package diagnostics. |
+| BX-0941 | Idmapped bind mounts | Linux `open_tree`, recursive `mount_setattr(MOUNT_ATTR_IDMAP)`, read-only attributes, and `move_mount` are wired to CLI, named volumes, run configuration, schema and dry-run output. Unsupported kernel/filesystem/permission cases fail explicitly without `chown` fallback. | Validate real idmapped mounts across ext4, XFS, Btrfs and other supported filesystems, with nested mounts and user-namespace mappings. |
+| BX-0942 | Landlock filesystem restrictions | Implemented and verified in CI. The `untrusted` profile enables Landlock for a read-only rootfs; explicit `--landlock` grants read/execute to the rootfs and write access only to writable bind/tmpfs allowlists. Symlink escapes are rejected. | Expand kernel ABI coverage and test mount-specific behavior across supported distributions. Landlock remains defense in depth, not a complete sandbox or replacement for AppArmor/SELinux. |
+
+Recent verification for this tranche includes Go 1.26 and 1.27 formatting, vet, race/coverage suites, the dedicated Landlock confinement integration test, bounded rootfs/Docker archive and subordinate-ID fuzzing, five cross-platform CLI builds, and a successful Go vulnerability scan. The Landlock integration test verifies denied writes outside the allowlist, successful writes inside an approved writable mount, and denied reads outside the container root.
+
 ## Definition of done
 
 A roadmap feature is delivered only when all applicable checks below pass:
