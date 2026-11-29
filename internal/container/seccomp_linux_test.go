@@ -67,13 +67,13 @@ func TestSeccompBaselineSubprocess(t *testing.T) {
 
 func TestBuildCustomSeccompPolicyFilter(t *testing.T) {
 	policy := &SeccompPolicy{
-		Version: 1,
+		Version:       1,
 		Architectures: []string{"amd64", "arm64"},
 		DefaultAction: "allow",
 		Syscalls: []SeccompSyscallRule{{
-			Names: []string{"socket"},
+			Names:  []string{"socket"},
 			Action: "errno",
-			Args: []SeccompArgRule{{Index: 0, Op: "eq", Value: uint32(syscall.AF_INET)}},
+			Args:   []SeccompArgRule{{Index: 0, Op: "eq", Value: uint32(syscall.AF_INET)}},
 		}},
 	}
 	program, err := buildSeccompPolicyFilter(policy)
