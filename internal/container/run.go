@@ -470,7 +470,7 @@ func Init(args []string) error {
 		if err := setupRootFS(options); err != nil {
 			return err
 		}
-		if err := writeSecretFiles(secretPayloads); err != nil {
+		if err := writeSecretFiles(secretPayloads, options.User); err != nil {
 			return fmt.Errorf("install workload secrets: %w", err)
 		}
 	} else if options.Workdir != "" {
