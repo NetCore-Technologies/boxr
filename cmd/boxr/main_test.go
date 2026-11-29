@@ -4517,6 +4517,19 @@ func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
 	if policy.Version != 1 || policy.Syscalls[0].Names[0] != "socket" {
 		t.Fatalf("loaded seccomp policy = %#v", policy)
 	}
+	var planOutput, planError bytes.Buffer
+	if code := run([]string{"run", "--dry-run", "--seccomp-policy-file", policyPath, "--", "/bin/true"}, &planOutput, &planError); code != 0 {
+		t.Fatalf("custom seccomp dry-run returned %d: %s", code, planError.String())
+	}
+	var plan struct {
+		SeccompProfile string `json:"seccompProfile"`
+	}
+	if err := json.Unmarshal(planOutput.Bytes(), &plan); err != nil {
+		t.Fatalf("decode custom seccomp dry-run plan: %v (%s)", err, planOutput.String())
+	}
+	if plan.SeccompProfile != "custom" {
+		t.Fatalf("dry-run seccomp profile = %q, want custom", plan.SeccompProfile)
+	}
 	if _, err := loadSeccompPolicyFile(directory); err == nil {
 		t.Fatal("directory was accepted as a policy file")
 	}
