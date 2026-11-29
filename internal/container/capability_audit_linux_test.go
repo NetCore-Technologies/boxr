@@ -42,7 +42,7 @@ CapBnd: 3
 
 func TestParseLinuxCapabilityStateRejectsMalformedOrIncompleteStatus(t *testing.T) {
 	for name, input := range map[string]string{
-		"missing ambient": "CapInh: 0\nCapPrm: 0\nCapEff: 0\nCapBnd: 0\n",
+		"missing bounding": "CapInh: 0\nCapPrm: 0\nCapEff: 0\nCapAmb: 0\n",
 		"bad hex":         "CapInh: 0\nCapPrm: 0\nCapEff: xyz\nCapBnd: 0\nCapAmb: 0\n",
 		"overflow":        "CapInh: 0\nCapPrm: 0\nCapEff: 0\nCapBnd: 10000000000000000\nCapAmb: 0\n",
 		"duplicate":       "CapInh: 0\nCapPrm: 0\nCapEff: 0\nCapBnd: 0\nCapAmb: 0\nCapEff: 0\n",
