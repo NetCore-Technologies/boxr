@@ -4833,3 +4833,39 @@ func TestRunUsesHostAdmissionPolicyEnvironment(t *testing.T) {
 		t.Fatalf("host policy result was missing or host path leaked: %s", output.String())
 	}
 }
+
+
+func TestAdmissionValidateCommandReportsPolicyDigest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "admission.json")
+	data := []byte(`{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-web", "action": "allow", "users": ["1000:1000"]}
+  ]
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output, stderr bytes.Buffer
+	if code := run([]string{"admission", "validate", path}, &output, &stderr); code != 0 {
+		t.Fatalf("admission validate returned %d: %s", code, stderr.String())
+	}
+	var result struct {
+		Valid         bool   `json:"valid"`
+		Version       int    `json:"version"`
+		DefaultAction string `json:"defaultAction"`
+		Rules         int    `json:"rules"`
+		Digest        string `json:"digest"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatalf("decode admission validation result: %v", err)
+	}
+	if !result.Valid || result.Version != 1 || result.DefaultAction != "deny" ||
+		result.Rules != 1 || !strings.HasPrefix(result.Digest, "sha256:") {
+		t.Fatalf("admission validation result = %#v", result)
+	}
+	if strings.Contains(output.String(), path) {
+		t.Fatalf("admission validate exposed host policy path: %s", output.String())
+	}
+}
