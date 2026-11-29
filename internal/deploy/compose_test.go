@@ -1161,3 +1161,68 @@ func TestLoadComposeSupportsServiceCompletedSuccessfullyDependency(t *testing.T)
 		t.Fatalf("planned completed dependencies = %#v", plan.Services[1].DependsOnCompleted)
 	}
 }
+
+
+func TestLoadComposeTranslatesSupportedSecurityOptions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compose.yaml")
+	contents := `services:
+  api:
+    image: alpine:3.21
+    network_mode: none
+    security_opt:
+      - apparmor=container-default
+      - no-new-privileges=true
+`
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load Compose security options: %v", err)
+	}
+	options := file.Services["api"].Options
+	if options.AppArmorProfile != "container-default" || !options.NoNewPrivileges {
+		t.Fatalf("translated security options = %#v", options)
+	}
+	if _, err := BuildPlan(file); err != nil {
+		t.Fatalf("BuildPlan: %v", err)
+	}
+}
+
+func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
+	for _, securityOption := range []string{
+		"apparmor=unconfined",
+		"seccomp=unconfined",
+		"seccomp=/etc/seccomp.json",
+		"label=disable",
+		"label=type:container_t",
+		"no-new-privileges=maybe",
+		"unknown=value",
+	} {
+		t.Run(securityOption, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "compose.yaml")
+			contents := "services:\\n  api:\\n    image: alpine:3.21\\n    network_mode: none\\n    security_opt: [" + securityOption + "]\\n"
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatalf("unsupported security_opt %q was accepted", securityOption)
+			}
+		})
+	}
+	for name, contents := range map[string]string{
+		"not a list": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: apparmor=container-default\\n",
+		"non-string entry": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [true]\\n",
+		"duplicate key": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [apparmor=first, apparmor=second]\\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "compose.yaml")
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatalf("%s security_opt was accepted", name)
+			}
+		})
+	}
+}
