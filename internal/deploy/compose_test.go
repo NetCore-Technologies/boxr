@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1246,6 +1247,182 @@ func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
 			}
 			if _, err := Load(path); err == nil {
 				t.Fatalf("%s security_opt was accepted", name)
+			}
+		})
+	}
+}
+
+
+func TestLoadComposeMapsFileBackedSecretsWithoutPersistingHostPaths(t *testing.T) {
+	directory := t.TempDir()
+	for name, value := range map[string]string{
+		"database-password": "db-secret",
+		"api-token":         "api-secret",
+	} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(directory, "compose.yaml")
+	contents := `name: secrets-stack
+services:
+  api:
+    image: alpine:3.21
+    network_mode: none
+    secrets:
+      - database-password
+      - source: api-token
+        target: api-token
+        mode: 0400
+secrets:
+  database-password:
+    file: ./database-password
+  api-token:
+    file: ./api-token
+`
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load Compose secrets: %v", err)
+	}
+	service := file.Services["api"]
+	if !reflect.DeepEqual(service.Options.SecretMounts, []container.SecretMount{
+		{Name: "database-password"},
+		{Name: "api-token"},
+	}) {
+		t.Fatalf("secret mounts = %#v", service.Options.SecretMounts)
+	}
+	if len(service.SecretSources) != 2 {
+		t.Fatalf("secret sources = %#v", service.SecretSources)
+	}
+	for index, name := range []string{"database-password", "api-token"} {
+		if service.SecretSources[index].Name != name {
+			t.Errorf("secret source %d name = %q, want %q", index, service.SecretSources[index].Name, name)
+		}
+		if service.SecretSources[index].Path != filepath.Join(directory, name) {
+			t.Errorf("secret source %q path = %q", name, service.SecretSources[index].Path)
+		}
+	}
+
+	plan, err := BuildPlan(file)
+	if err != nil {
+		t.Fatalf("BuildPlan with file-backed secrets: %v", err)
+	}
+	if len(plan.Services) != 1 || plan.Services[0].SecretCount != 2 ||
+		!reflect.DeepEqual(plan.Services[0].SecretNames, []string{"database-password", "api-token"}) {
+		t.Fatalf("secret plan metadata = %#v", plan.Services)
+	}
+
+	fileJSON, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planJSON, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, encoded := range []string{string(fileJSON), string(planJSON)} {
+		for _, secretPath := range []string{
+			filepath.Join(directory, "database-password"),
+			filepath.Join(directory, "api-token"),
+		} {
+			if strings.Contains(encoded, secretPath) {
+				t.Fatalf("serialized deployment data exposed host secret path %q: %s", secretPath, encoded)
+			}
+		}
+	}
+	if strings.Contains(string(planJSON), "db-secret") || strings.Contains(string(planJSON), "api-secret") {
+		t.Fatalf("deployment plan exposed secret contents: %s", planJSON)
+	}
+}
+
+func TestLoadComposeRejectsUnsupportedSecretContracts(t *testing.T) {
+	tests := map[string]string{
+		"missing top-level source": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets: [missing]
+`,
+		"external secret": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets: [db]
+secrets:
+  db:
+    external: true
+`,
+		"weaker mode": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets:
+      - source: db
+        mode: 0444
+secrets:
+  db:
+    file: ./db
+`,
+		"alternate target": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets:
+      - source: db
+        target: other
+secrets:
+  db:
+    file: ./db
+`,
+		"custom ownership": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets:
+      - source: db
+        uid: "1000"
+secrets:
+  db:
+    file: ./db
+`,
+		"duplicate secret": `services:
+  api:
+    image: alpine
+    network_mode: none
+    secrets: [db, db]
+secrets:
+  db:
+    file: ./db
+`,
+	}
+	for name, contents := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "compose.yaml")
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatal("unsupported or incomplete Compose secret contract was accepted")
+			}
+		})
+	}
+}
+
+func TestComposeSecretDefinitionsRejectInvalidNamesAndPaths(t *testing.T) {
+	base := t.TempDir()
+	for name, definition := range map[string]composeSecret{
+		"bad name":      {File: "./secret"},
+		"empty file":    {File: ""},
+		"whitespace":   {File: " ./secret"},
+		"embedded NUL": {File: "secret\\x00file"},
+		"external":     {File: "./secret", External: yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseComposeSecretDefinitions(map[string]composeSecret{name: definition}, base); err == nil {
+				t.Fatalf("invalid secret definition %q was accepted", name)
 			}
 		})
 	}
