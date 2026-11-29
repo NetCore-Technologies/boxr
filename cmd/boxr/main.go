@@ -1160,9 +1160,9 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			},
 		}
 		if internalSecretFDs {
-			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], opts, sealedSecretFiles, runHooks)
+			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, sealedSecretFiles, runHooks)
 		} else {
-			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], opts, secretSources, runHooks)
+			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, secretSources, runHooks)
 		}
 		if cleanupStdin != nil {
 			cleanupStdin()
