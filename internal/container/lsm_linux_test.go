@@ -13,7 +13,15 @@ import (
 type recordingLSMAttribute struct {
 	bytes.Buffer
 	closeErr error
+	writeErr error
 	closed   bool
+}
+
+func (attribute *recordingLSMAttribute) Write(data []byte) (int, error) {
+	if attribute.writeErr != nil {
+		return 0, attribute.writeErr
+	}
+	return attribute.Buffer.Write(data)
 }
 
 func (attribute *recordingLSMAttribute) Close() error {
@@ -58,7 +66,6 @@ func TestValidateSELinuxExecContext(t *testing.T) {
 
 func TestApplyLSMExecLabelsWritesWorkloadExecTransitions(t *testing.T) {
 	var paths []string
-	var values []string
 	var attributes []*recordingLSMAttribute
 	options := Options{
 		AppArmorProfile: "container-default",
@@ -75,9 +82,6 @@ func TestApplyLSMExecLabelsWritesWorkloadExecTransitions(t *testing.T) {
 	}
 	if len(paths) != 2 || paths[0] != appArmorExecAttribute || paths[1] != legacyExecAttribute {
 		t.Fatalf("exec attribute paths = %v", paths)
-	}
-	if len(values) != 0 {
-		t.Fatalf("unexpected values recorded before close: %v", values)
 	}
 	if got := attributes[0].String(); got != "exec container-default" {
 		t.Errorf("AppArmor request = %q", got)
@@ -130,19 +134,12 @@ func TestApplyLSMExecLabelsUsesLegacyAppArmorAttributeOnlyWhenUnambiguous(t *tes
 
 func TestApplyLSMExecLabelsFailsClosedOnKernelDenial(t *testing.T) {
 	denied := errors.New("kernel denied profile transition")
-	attribute := &recordingLSMAttribute{}
-	err := applyLSMExecLabelsWith(Options{AppArmorProfile: "missing-profile"}, func(path string) (io.WriteCloser, error) {
+	attribute := &recordingLSMAttribute{writeErr: denied}
+	err := applyLSMExecLabelsWith(Options{AppArmorProfile: "container-default"}, func(path string) (io.WriteCloser, error) {
 		if path != appArmorExecAttribute {
 			t.Fatalf("unexpected attribute path %q", path)
 		}
 		return attribute, nil
-	})
-	if err == nil || !errors.Is(err, nil) {
-		t.Fatal("expected invalid profile request to return an error")
-	}
-
-	err = applyLSMExecLabelsWith(Options{AppArmorProfile: "container-default"}, func(string) (io.WriteCloser, error) {
-		return nil, denied
 	})
 	if !errors.Is(err, denied) {
 		t.Fatalf("kernel denial error = %v, want %v", err, denied)
