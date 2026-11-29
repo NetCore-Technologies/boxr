@@ -4,7 +4,9 @@ package container
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"strconv"
@@ -121,7 +123,7 @@ func readSubIDDatabase(path string) ([]byte, error) {
 			data = append(data, buffer[:n]...)
 		}
 		if readErr != nil {
-			if readErr.Error() == "EOF" {
+			if errors.Is(readErr, io.EOF) {
 				break
 			}
 			return nil, fmt.Errorf("read database: %w", readErr)
@@ -201,9 +203,10 @@ func idMappedByProcMap(contents []byte, id uint32) (bool, error) {
 			return false, fmt.Errorf("ID map line %d must contain three fields", lineNumber)
 		}
 		inside, insideErr := strconv.ParseUint(fields[0], 10, 32)
-		_, hostErr := strconv.ParseUint(fields[1], 10, 32)
+		host, hostErr := strconv.ParseUint(fields[1], 10, 32)
 		size, sizeErr := strconv.ParseUint(fields[2], 10, 32)
-		if insideErr != nil || hostErr != nil || sizeErr != nil || size == 0 || inside+size > uint64(^uint32(0))+1 {
+		if insideErr != nil || hostErr != nil || sizeErr != nil || size == 0 ||
+			inside+size > uint64(^uint32(0))+1 || host+size > uint64(^uint32(0))+1 {
 			return false, fmt.Errorf("ID map line %d contains an invalid range", lineNumber)
 		}
 		if uint64(id) >= inside && uint64(id) < inside+size {
