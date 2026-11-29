@@ -110,58 +110,45 @@ func RunWithSecrets(command string, args []string, options Options, sources []Se
 	if err != nil {
 		return fmt.Errorf("prepare container secrets: %w", err)
 	}
-	return runWithSecretFiles(command, args, options, secretFiles, hooks)
+	return runWithSecretFiles(command, args, options, secretFiles, hooks, true)
 }
 
 // RunWithSealedSecrets starts a workload using already-snapshotted secret
-// memfds. It is used by local Engine API adapters that must hand secret
-// descriptors across a create/start boundary without persisting source paths.
+// memfds. The caller retains ownership and must close these descriptors after
+// the entire start/restart lifecycle has completed. This allows the detached
+// supervisor to reuse the same sealed snapshots on each restart attempt.
 func RunWithSealedSecrets(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks) error {
 	if err := ValidateSealedSecretFiles(options.SecretMounts, secretFiles); err != nil {
-		for _, file := range secretFiles {
-			if file != nil {
-				_ = file.Close()
-			}
-		}
 		return fmt.Errorf("validate inherited container secrets: %w", err)
 	}
-	return runWithSecretFiles(command, args, options, secretFiles, hooks)
+	return runWithSecretFiles(command, args, options, secretFiles, hooks, false)
 }
 
-func runWithSecretFiles(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks) error {
-	if command == "" {
-		for _, file := range secretFiles {
-			if file != nil {
-				_ = file.Close()
-			}
-		}
-		return fmt.Errorf("command cannot be empty")
-	}
-
-	executable, err := os.Executable()
-	if err != nil {
-		for _, file := range secretFiles {
-			if file != nil {
-				_ = file.Close()
-			}
-		}
-		return fmt.Errorf("locate boxr executable: %w", err)
-	}
-	if err := options.Validate(); err != nil {
-		for _, file := range secretFiles {
-			if file != nil {
-				_ = file.Close()
-			}
-		}
-		return fmt.Errorf("invalid container options: %w", err)
-	}
+func runWithSecretFiles(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks, closeFiles bool) error {
 	closeSecretFiles := func() {
+		if !closeFiles {
+			return
+		}
 		for _, file := range secretFiles {
 			if file != nil {
 				_ = file.Close()
 			}
 		}
 		secretFiles = nil
+	}
+	if command == "" {
+		closeSecretFiles()
+		return fmt.Errorf("command cannot be empty")
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		closeSecretFiles()
+		return fmt.Errorf("locate boxr executable: %w", err)
+	}
+	if err := options.Validate(); err != nil {
+		closeSecretFiles()
+		return fmt.Errorf("invalid container options: %w", err)
 	}
 	defer closeSecretFiles()
 
