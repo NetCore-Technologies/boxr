@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 )
 
@@ -86,6 +87,7 @@ func ValidateSeccompPolicy(policy *SeccompPolicy) error {
 	if len(policy.Syscalls) > maxSeccompRules {
 		return fmt.Errorf("seccomp policy has %d rules; maximum is %d", len(policy.Syscalls), maxSeccompRules)
 	}
+	seenPolicySyscalls := make(map[string]int)
 	for ruleIndex, rule := range policy.Syscalls {
 		if len(rule.Names) == 0 || len(rule.Names) > maxSeccompNamesPerRule {
 			return fmt.Errorf("seccomp rule %d must contain between 1 and %d syscall names", ruleIndex+1, maxSeccompNamesPerRule)
@@ -105,6 +107,10 @@ func ValidateSeccompPolicy(policy *SeccompPolicy) error {
 				return fmt.Errorf("seccomp rule %d repeats syscall name %q", ruleIndex+1, name)
 			}
 			seenNames[name] = struct{}{}
+			if previousRule, exists := seenPolicySyscalls[name]; exists {
+				return fmt.Errorf("syscall %q appears in both rule %d and rule %d", name, previousRule, ruleIndex+1)
+			}
+			seenPolicySyscalls[name] = ruleIndex + 1
 		}
 		seenIndexes := make(map[uint8]struct{}, len(rule.Args))
 		for argIndex, arg := range rule.Args {
@@ -126,6 +132,20 @@ func ValidateSeccompPolicy(policy *SeccompPolicy) error {
 				}
 			default:
 				return fmt.Errorf("seccomp rule %d argument predicate %d has unsupported operator %q", ruleIndex+1, argIndex+1, arg.Op)
+			}
+		}
+	}
+	return nil
+}
+
+func ValidateSeccompPolicySyscalls(policy *SeccompPolicy) error {
+	if err := ValidateSeccompPolicy(policy); err != nil {
+		return err
+	}
+	for ruleIndex, rule := range policy.Syscalls {
+		for _, name := range rule.Names {
+			if !seccompSyscallSupported(name) {
+				return fmt.Errorf("seccomp rule %d uses syscall %q, which is not available on %s/%s", ruleIndex+1, name, runtime.GOOS, runtime.GOARCH)
 			}
 		}
 	}
