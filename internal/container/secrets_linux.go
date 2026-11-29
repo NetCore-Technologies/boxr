@@ -17,7 +17,7 @@ const (
 	secretDescriptorStart = 5
 	maxSecretBytes        = 1 << 20
 	maxTotalSecretBytes   = 4 << 20
-	secretFileMode        = 0444
+	secretFileMode        = 0400
 	secretDirectoryMode   = 0711
 )
 
@@ -254,11 +254,15 @@ func mountSecretTmpfs(root string) error {
 	return nil
 }
 
-func writeSecretFiles(payloads []secretPayload) error {
+func writeSecretFiles(payloads []secretPayload, userSpec string) error {
 	if len(payloads) == 0 {
 		return nil
 	}
-	if err := writeSecretFilesAt("/run/secrets", payloads); err != nil {
+	identity, err := resolveContainerUserAt("/", userSpec)
+	if err != nil {
+		return fmt.Errorf("resolve secret owner %q: %w", userSpec, err)
+	}
+	if err := writeSecretFilesAt("/run/secrets", payloads, identity.uid, identity.gid); err != nil {
 		return err
 	}
 	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY |
@@ -269,7 +273,7 @@ func writeSecretFiles(payloads []secretPayload) error {
 	return nil
 }
 
-func writeSecretFilesAt(directory string, payloads []secretPayload) error {
+func writeSecretFilesAt(directory string, payloads []secretPayload, uid, gid int) error {
 	info, err := os.Lstat(directory)
 	if err != nil {
 		return fmt.Errorf("inspect secret directory: %w", err)
@@ -310,11 +314,12 @@ func writeSecretFilesAt(directory string, payloads []secretPayload) error {
 		if writeErr == nil && written != len(payload.Data) {
 			writeErr = io.ErrShortWrite
 		}
+		chownErr := file.Chown(uid, gid)
 		chmodErr := file.Chmod(secretFileMode)
 		closeErr := file.Close()
-		if writeErr != nil || chmodErr != nil || closeErr != nil {
+		if writeErr != nil || chownErr != nil || chmodErr != nil || closeErr != nil {
 			_ = unix.Unlinkat(int(dir.Fd()), payload.Name, 0)
-			return fmt.Errorf("write secret file %q: %w", payload.Name, errorsJoin(writeErr, chmodErr, closeErr))
+			return fmt.Errorf("write secret file %q: %w", payload.Name, errorsJoin(writeErr, chownErr, chmodErr, closeErr))
 		}
 	}
 	return nil
