@@ -4352,6 +4352,10 @@ func runDeploy(args []string, stdout, stderr io.Writer) int {
 		if code != 0 {
 			return code
 		}
+		if err := validateDeploymentSecretSources(file, plan); err != nil {
+			fmt.Fprintf(stderr, "boxr deploy up: %v\\n", err)
+			return 1
+		}
 		if plan.Name == "" {
 			fmt.Fprintln(stderr, "boxr deploy up: deployment manifest must define a name")
 			return 2
@@ -4568,6 +4572,38 @@ func deploymentServiceStartTimeout(service deploy.Service, fallback time.Duratio
 	return fallback
 }
 
+func deploymentSecretArgs(sources []container.SecretSource) ([]string, error) {
+	args := make([]string, 0, len(sources)*2)
+	for index, source := range sources {
+		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: source.Name}}}).Validate(); err != nil {
+			return nil, fmt.Errorf("secret source %d has an invalid name: %w", index+1, err)
+		}
+		if source.Path == "" || strings.TrimSpace(source.Path) != source.Path ||
+			len(source.Path) > 4096 || strings.ContainsRune(source.Path, '\x00') ||
+			!filepath.IsAbs(source.Path) || filepath.Clean(source.Path) != source.Path {
+			return nil, fmt.Errorf("secret %q source must be a clean absolute path", source.Name)
+		}
+		args = append(args, "--secret", source.Name+"="+source.Path)
+	}
+	return args, nil
+}
+
+func validateDeploymentSecretSources(file deploy.File, plan deploy.Plan) error {
+	for _, serviceName := range plan.ExecutionOrder {
+		service, exists := file.Services[serviceName]
+		if !exists || len(service.Options.SecretMounts) == 0 {
+			continue
+		}
+		if len(service.Options.SecretMounts) != len(service.SecretSources) {
+			return fmt.Errorf("service %q has incomplete runtime secret sources", serviceName)
+		}
+		if err := container.ValidateSecretSources(service.Options.SecretMounts, service.SecretSources); err != nil {
+			return fmt.Errorf("service %q secrets: %w", serviceName, err)
+		}
+	}
+	return nil
+}
+
 func deploymentContainerOptions(service deploy.Service) (container.Options, error) {
 	options := service.Options
 	if len(service.EnvFiles) > 0 {
@@ -4656,6 +4692,10 @@ func startDeploymentProcess(executable, stack string, order int, serviceName str
 	if err != nil {
 		return nil, fmt.Errorf("prepare image service mounts: %w", err)
 	}
+	secretArgs, err := deploymentSecretArgs(service.SecretSources)
+	if err != nil {
+		return nil, fmt.Errorf("prepare service secrets: %w", err)
+	}
 	runFile := config.RunFile{
 		Version:           1,
 		Name:              options.Name,
@@ -4678,6 +4718,7 @@ func startDeploymentProcess(executable, stack string, order int, serviceName str
 		return nil, fmt.Errorf("write private service config: %w", err)
 	}
 	args := []string{"run", "--config", configPath}
+	args = append(args, secretArgs...)
 	if service.Image != "" {
 		args = append(args, "--image", service.Image)
 	}
