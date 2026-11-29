@@ -70,7 +70,9 @@ func parseLinuxCapabilityState(input io.Reader) (linuxCapabilityState, error) {
 	if err := scanner.Err(); err != nil {
 		return linuxCapabilityState{}, fmt.Errorf("read process capability status: %w", err)
 	}
-	for _, name := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+	// CapAmb was added with ambient capabilities in Linux 4.3. On older
+	// kernels the field is absent and ambient capabilities cannot exist.
+	for _, name := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd"} {
 		if !seen[name] {
 			return linuxCapabilityState{}, fmt.Errorf("process status is missing %s capability field", name)
 		}
