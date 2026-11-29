@@ -380,3 +380,18 @@ func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
 		t.Fatalf("secret descriptor helper output = %q", output.String())
 	}
 }
+
+
+func TestHelperProcessEnvironmentDoesNotExposeHostAdmissionPolicy(t *testing.T) {
+	environment := helperProcessEnvironment(Options{}, []string{
+		"PATH=/usr/bin",
+		"BOXR_ADMISSION_POLICY=/etc/boxr/admission.json",
+		"KEEP_ME=present",
+	})
+	if _, ok := testEnvironmentValue(environment, "BOXR_ADMISSION_POLICY"); ok {
+		t.Fatalf("host admission policy path leaked into helper environment: %#v", environment)
+	}
+	if value, ok := testEnvironmentValue(environment, "KEEP_ME"); !ok || value != "present" {
+		t.Fatalf("unrelated host environment was not preserved: value=%q present=%v", value, ok)
+	}
+}
