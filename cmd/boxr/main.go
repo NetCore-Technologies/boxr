@@ -504,7 +504,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.OverlayDir, "overlay-dir", opts.OverlayDir, "persistent OverlayFS upper/work storage (requires --rootfs)")
 	flags.BoolVar(&opts.ReadOnlyRootFS, "read-only-rootfs", opts.ReadOnlyRootFS, "remount the root filesystem read-only")
 	flags.BoolVar(&opts.MountProc, "mount-proc", opts.MountProc, "mount a fresh proc filesystem inside rootfs")
-	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw] (repeatable; requires --rootfs)")
+	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw][:idmap] (idmap requires --userns; repeatable)")
 	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw] (repeatable)")
 	flags.Var(&tmpfs, "tmpfs", "mount tmpfs at TARGET[:SIZE[:MODE]] (repeatable; requires --rootfs)")
 	flags.StringVar(&opts.NetworkMode, "network", opts.NetworkMode, "network namespace mode: host, none, or bridge")
@@ -2339,7 +2339,7 @@ Run options:
   --overlay-dir PATH keep writes in a persistent OverlayFS layer (requires --rootfs)
   --read-only-rootfs make the selected root filesystem read-only
   --mount-proc      mount a new proc filesystem inside rootfs
-  --mount SRC:DST[:ro|rw] bind mount a host path (repeatable)
+  --mount SRC:DST[:ro|rw][:idmap] bind mount a host path; idmap requires --userns
   --tmpfs DST[:SIZE[:MODE]] mount a bounded tmpfs (repeatable)
   --network host|none|bridge use host, isolated, or managed IPv4 bridge networking
   --network-name NAME  select a managed bridge when --network bridge
@@ -2433,17 +2433,32 @@ func validateEnv(value string) error {
 
 func parseBindMount(value string) (container.BindMount, error) {
 	parts := strings.Split(value, ":")
-	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
-		return container.BindMount{}, fmt.Errorf("expected SOURCE:TARGET[:ro|rw]")
+	if len(parts) < 2 || len(parts) > 4 || parts[0] == "" || parts[1] == "" {
+		return container.BindMount{}, fmt.Errorf("expected SOURCE:TARGET[:ro|rw][:idmap]")
 	}
 	mount := container.BindMount{Source: parts[0], Target: parts[1]}
-	if len(parts) == 3 {
-		switch parts[2] {
+	readOnlySet, readWriteSet, idMapSet := false, false, false
+	for _, option := range parts[2:] {
+		switch option {
 		case "ro":
+			if readOnlySet || readWriteSet {
+				return container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
 			mount.ReadOnly = true
+			readOnlySet = true
 		case "rw":
+			if readOnlySet || readWriteSet {
+				return container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
+			readWriteSet = true
+		case "idmap":
+			if idMapSet {
+				return container.BindMount{}, fmt.Errorf("idmap may only be specified once")
+			}
+			mount.IDMapped = true
+			idMapSet = true
 		default:
-			return container.BindMount{}, fmt.Errorf("mount mode must be ro or rw")
+			return container.BindMount{}, fmt.Errorf("mount option %q is unsupported (use ro, rw, or idmap)", option)
 		}
 	}
 	if !strings.HasPrefix(mount.Source, "/") || !strings.HasPrefix(mount.Target, "/") {
