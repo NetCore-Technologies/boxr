@@ -4640,3 +4640,63 @@ func TestRunDryRunIncludesExplicitLSMTransitions(t *testing.T) {
 		t.Errorf("dry-run SELinux label = %q", plan.SELinuxLabel)
 	}
 }
+
+
+func TestDeploymentSecretArgsRequireCleanAbsoluteSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database password")
+	args, err := deploymentSecretArgs([]container.SecretSource{{Name: "db-password", Path: path}})
+	if err != nil {
+		t.Fatalf("deploymentSecretArgs(): %v", err)
+	}
+	want := []string{"--secret", "db-password=" + path}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("secret args = %#v, want %#v", args, want)
+	}
+	for _, source := range []container.SecretSource{
+		{Name: "../escape", Path: path},
+		{Name: "db-password", Path: "relative"},
+		{Name: "db-password", Path: "/tmp/../outside"},
+		{Name: "db-password", Path: "/tmp/" + string([]byte{'x', 0, 'y'})},
+	} {
+		if _, err := deploymentSecretArgs([]container.SecretSource{source}); err == nil {
+			t.Errorf("invalid deployment secret source %#v was accepted", source)
+		}
+	}
+}
+
+func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db-password")
+	if err := os.WriteFile(path, []byte("private-db-value"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := deploy.File{Services: map[string]deploy.Service{
+		"api": {
+			Options: container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+			SecretSources: []container.SecretSource{{Name: "db-password", Path: path}},
+		},
+	}}
+	plan := deploy.Plan{ExecutionOrder: []string{"api"}}
+	if err := validateDeploymentSecretSources(file, plan); err != nil {
+		t.Fatalf("valid deployment secret source rejected: %v", err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateDeploymentSecretSources(file, plan); err == nil ||
+		!strings.Contains(err.Error(), "permissions") {
+		t.Fatalf("group/other-readable secret source error = %v", err)
+	}
+}
+
+func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
+	file := deploy.File{Services: map[string]deploy.Service{
+		"api": {
+			Options: container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+			SecretSources: []container.SecretSource{{Name: "other-secret", Path: "/tmp/private"}},
+		},
+	}}
+	if _, err := deploy.BuildPlan(file); err == nil ||
+		!strings.Contains(err.Error(), "does not match configured name") {
+		t.Fatalf("mismatched secret source names were accepted: %v", err)
+	}
+}
