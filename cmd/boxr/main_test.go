@@ -4495,3 +4495,47 @@ func TestBuildRunPlanCountsIDMappedBindMounts(t *testing.T) {
 		t.Fatalf("run plan mount counts = total %d, idmapped %d; want 3 and 2", plan.BindMountCount, plan.IDMappedBindMountCount)
 	}
 }
+
+func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
+	directory := t.TempDir()
+	policyPath := filepath.Join(directory, "policy.json")
+	policyJSON := []byte(`{
+		"version": 1,
+		"architectures": ["amd64", "arm64"],
+		"defaultAction": "allow",
+		"syscalls": [
+			{"names": ["socket"], "action": "errno", "args": [{"index": 0, "op": "eq", "value": 2}]}
+		]
+	}`)
+	if err := os.WriteFile(policyPath, policyJSON, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := loadSeccompPolicyFile(policyPath)
+	if err != nil {
+		t.Fatalf("loadSeccompPolicyFile(): %v", err)
+	}
+	if policy.Version != 1 || policy.Syscalls[0].Names[0] != "socket" {
+		t.Fatalf("loaded seccomp policy = %#v", policy)
+	}
+	if _, err := loadSeccompPolicyFile(directory); err == nil {
+		t.Fatal("directory was accepted as a policy file")
+	}
+	if _, err := loadSeccompPolicyFile("\x00"); err == nil {
+		t.Fatal("NUL-containing path was accepted")
+	}
+	linkPath := filepath.Join(directory, "policy-link.json")
+	if err := os.Symlink(policyPath, linkPath); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := loadSeccompPolicyFile(linkPath); err == nil {
+		t.Fatal("symlinked policy file was accepted")
+	}
+	oversizedPath := filepath.Join(directory, "oversized.json")
+	if err := os.WriteFile(oversizedPath, make([]byte, container.MaxSeccompPolicyBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSeccompPolicyFile(oversizedPath); err == nil {
+		t.Fatal("oversized policy file was accepted")
+	}
+}
+
