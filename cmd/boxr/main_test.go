@@ -4551,3 +4551,33 @@ func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
 		t.Fatal("oversized policy file was accepted")
 	}
 }
+
+
+func TestRunDryRunIncludesExplicitLSMTransitions(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LSM execution labels are Linux-specific")
+	}
+	var output, stderr bytes.Buffer
+	args := []string{
+		"run", "--dry-run",
+		"--apparmor-profile", "container-default",
+		"--selinux-label", "system_u:system_r:container_t:s0:c123,c456",
+		"--", "/bin/true",
+	}
+	if code := run(args, &output, &stderr); code != 0 {
+		t.Fatalf("LSM dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		AppArmorProfile string `json:"appArmorProfile"`
+		SELinuxLabel    string `json:"selinuxLabel"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode LSM dry-run plan: %v (%s)", err, output.String())
+	}
+	if plan.AppArmorProfile != "container-default" {
+		t.Errorf("dry-run AppArmor profile = %q", plan.AppArmorProfile)
+	}
+	if plan.SELinuxLabel != "system_u:system_r:container_t:s0:c123,c456" {
+		t.Errorf("dry-run SELinux label = %q", plan.SELinuxLabel)
+	}
+}
