@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,56 @@ import (
 	"github.com/manit6752025/boxr/internal/container"
 	"github.com/manit6752025/boxr/internal/state"
 )
+
+func TestExecHelperConfigPreservesLandlockAndCustomSeccomp(t *testing.T) {
+	policy := &container.SeccompPolicy{
+		Version: 1,
+		Architectures: []string{"amd64", "arm64"},
+		DefaultAction: "allow",
+		Syscalls: []container.SeccompSyscallRule{{
+			Names: []string{"socket"},
+			Action: "errno",
+			Args: []container.SeccompArgRule{{Index: 0, Op: "eq", Value: 2}},
+		}},
+	}
+	options := container.Options{
+		RootFS: "/var/lib/boxr/rootfs",
+		ReadOnlyRootFS: true,
+		Landlock: true,
+		BindMounts: []container.BindMount{
+			{Source: "/srv/data", Target: "/data", ReadOnly: false},
+			{Source: "/srv/secrets", Target: "/secrets", ReadOnly: true},
+		},
+		TmpfsMounts: []container.TmpfsMount{{Target: "/tmp"}},
+		SeccompProfile: "custom",
+		SeccompPolicy: policy,
+	}
+	config := execHelperConfig{
+		RootFS: options.RootFS != "",
+		ReadOnlyRootFS: options.ReadOnlyRootFS,
+		Landlock: options.Landlock,
+		LandlockWritablePaths: execLandlockWritablePathTargets(options),
+		SeccompProfile: options.SeccompProfile,
+		SeccompPolicy: options.SeccompPolicy,
+		Command: []string{"/bin/true"},
+	}
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		t.Fatalf("marshal exec helper config: %v", err)
+	}
+	var decoded execHelperConfig
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal exec helper config: %v", err)
+	}
+	if !decoded.Landlock || !decoded.ReadOnlyRootFS || decoded.SeccompProfile != "custom" ||
+		decoded.SeccompPolicy == nil || len(decoded.SeccompPolicy.Syscalls) != 1 {
+		t.Fatalf("security options were not preserved by exec helper: %+v", decoded)
+	}
+	wantWritable := []string{"/data", "/tmp"}
+	if !reflect.DeepEqual(decoded.LandlockWritablePaths, wantWritable) {
+		t.Fatalf("Landlock writable paths = %#v, want %#v", decoded.LandlockWritablePaths, wantWritable)
+	}
+}
 
 func TestExecRequiresContainerAndCommand(t *testing.T) {
 	var out, errOut bytes.Buffer
