@@ -14,6 +14,12 @@ Explicit AppArmor and SELinux execution labels are passed to the kernel through 
 
 Rootfs extraction rejects path traversal, unsafe symlinks, duplicate entries, special files and oversized archives. `boxr rootfs audit PATH` and `boxr image audit NAME:TAG` provide a metadata preflight for setuid/setgid objects, world-writable paths, special files and relative symlink escapes; the audit does not follow symlink targets and is not a malware scanner. Review rootfs content before running it with elevated privileges.
 
+## Runtime secret files
+
+The Linux CLI accepts repeatable `--secret NAME=ABSOLUTE_PATH` for rootfs-backed workloads. Source files must be regular non-symlink files with no group/other permission bits, at most 1 MiB each and 4 MiB combined. Boxr snapshots them into sealed memfds and passes only inherited descriptors to the namespace helper; secret values are not included in helper argv or helper environment. The helper copies each secret into a private tmpfs at `/run/secrets`, assigns ownership to the configured workload UID/GID (root by default), uses mode `0400`, and remounts the tmpfs read-only before workload exec.
+
+Only secret names are included in versioned run options and dry-run metadata. Host source paths and bytes are not persisted. `boxr create` rejects these run-time descriptors; callers must supply sources on every start/restart. This first implementation covers native CLI execution, not Docker Engine API `HostConfig.Secrets` or Compose top-level secret definitions. Secret bytes still pass through process memory, kernel shmem/tmpfs and potentially swap or crash dumps; this is not a hardware-backed vault or guaranteed secure erasure. See `docs/secrets.md` for operator instructions and limits.
+
 ## Reporting a vulnerability
 
 Please do not open a public issue containing exploit details. Use GitHub's private vulnerability reporting for this repository, or contact maintainers through the private security contact listed in the repository's GitHub Security tab.
