@@ -37,6 +37,8 @@ const (
 type Server struct {
 	version               string
 	containerTransitions  containerTransitionLocks
+	secretMu              sync.Mutex
+	containerSecretFiles  map[string][]*os.File
 	imageMu               sync.Mutex
 	volumeMu              sync.Mutex
 	containerPruneMu      sync.Mutex
@@ -70,7 +72,78 @@ func New(version string) *Server {
 		updateCgroupResources: container.UpdateCgroupResources,
 		setCgroupFrozen:       container.SetCgroupFrozen,
 		execSessions:          make(map[string]*dockerExecSession),
+		containerSecretFiles:  make(map[string][]*os.File),
 	}
+}
+
+// cacheContainerSecretFiles transfers ownership of sealed memfds to the
+// Engine API server. File contents and source paths are never persisted.
+func (s *Server) cacheContainerSecretFiles(id string, files []*os.File) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("container ID is required for secret descriptor cache")
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	for index, file := range files {
+		if file == nil {
+			return fmt.Errorf("secret descriptor %d is unavailable", index+1)
+		}
+	}
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	if _, exists := s.containerSecretFiles[id]; exists {
+		return fmt.Errorf("container %s already has cached secret descriptors", id)
+	}
+	s.containerSecretFiles[id] = append([]*os.File(nil), files...)
+	return nil
+}
+
+// containerSecretDescriptors returns a borrowed descriptor slice. Container
+// transition locking serializes start/delete for this ID while the child
+// process inherits the descriptors.
+func (s *Server) containerSecretDescriptors(id string) ([]*os.File, bool) {
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	files, exists := s.containerSecretFiles[id]
+	return append([]*os.File(nil), files...), exists
+}
+
+func (s *Server) closeContainerSecretDescriptors(id string) error {
+	s.secretMu.Lock()
+	files := s.containerSecretFiles[id]
+	delete(s.containerSecretFiles, id)
+	s.secretMu.Unlock()
+	var result error
+	for _, file := range files {
+		if file != nil {
+			if err := file.Close(); err != nil {
+				result = errors.Join(result, err)
+			}
+		}
+	}
+	return result
+}
+
+// Close releases any secret memfds retained by this in-process API server.
+// Call it during daemon shutdown; restarting the API server intentionally
+// invalidates the volatile create-time secret snapshots.
+func (s *Server) Close() error {
+	s.secretMu.Lock()
+	filesByContainer := s.containerSecretFiles
+	s.containerSecretFiles = make(map[string][]*os.File)
+	s.secretMu.Unlock()
+	var result error
+	for _, files := range filesByContainer {
+		for _, file := range files {
+			if file != nil {
+				if err := file.Close(); err != nil {
+					result = errors.Join(result, err)
+				}
+			}
+		}
+	}
+	return result
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
