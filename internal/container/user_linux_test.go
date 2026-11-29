@@ -124,8 +124,8 @@ func TestOptionsValidateContainerUserSpecAndUserNamespaceMapping(t *testing.T) {
 }
 
 func TestVerifyUserNamespaceIdentityMapsRequiresBothIDs(t *testing.T) {
-	uidMap := []byte("0 1000 1\\n1 100000 65536\\n")
-	gidMap := []byte("0 1000 1\\n1 200000 65536\\n")
+	uidMap := []byte("0 1000 1\n1 100000 65536\n")
+	gidMap := []byte("0 1000 1\n1 200000 65536\n")
 	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 2000, 3000); err != nil {
 		t.Fatalf("mapped non-root identity rejected: %v", err)
 	}
