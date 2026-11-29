@@ -4018,6 +4018,7 @@ var implementedFeatures = []string{
 	"Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies",
 	"Linux capability audit reads effective permitted inheritable bounding and ambient process capability masks",
 	"requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set",
+	"sealed memfd secret injection creates workload-owned mode-0400 files in a private read-only /run/secrets tmpfs without persisting source paths or exposing secret values in helper argv or environment",
 }
 
 func printFeatures(stdout io.Writer) {
