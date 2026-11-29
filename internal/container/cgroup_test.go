@@ -166,7 +166,7 @@ func TestConfigureCgroupOptionsAtEnablesDelegatedControllersAtBothLevels(t *test
 	defer cleanup()
 
 	for file, want := range map[string]string{
-		filepath.Join(root, "cgroup.subtree_control"):       "+memory",
+		filepath.Join(root, "cgroup.subtree_control"):         "+memory",
 		filepath.Join(root, "boxr", "cgroup.subtree_control"): "+memory",
 	} {
 		got, err := os.ReadFile(file)
@@ -181,10 +181,10 @@ func TestConfigureCgroupOptionsAtEnablesDelegatedControllersAtBothLevels(t *test
 
 func TestConfigureCgroupOptionsAtRejectsBusyOrUndelegatedRoot(t *testing.T) {
 	for _, test := range []struct {
-		name           string
-		controllers    string
-		processes      string
-		wantError      string
+		name        string
+		controllers string
+		processes   string
+		wantError   string
 	}{
 		{name: "delegated root contains processes", controllers: "cpu memory", processes: "123\n", wantError: "must be empty"},
 		{name: "requested controller is not delegated", controllers: "cpu", processes: "", wantError: "not delegated"},
