@@ -261,11 +261,17 @@ func parseComposeSecretDefinitions(definitions map[string]composeSecret, baseDir
 		return nil, fmt.Errorf("Compose defines %d secrets; maximum is %d", len(definitions), container.MaxSecretMounts)
 	}
 	for name, definition := range definitions {
-		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: name}}}).Validate(); err != nil {
+		if err := container.ValidateSecretName(name); err != nil {
 			return nil, fmt.Errorf("Compose secret %q: %w", name, err)
 		}
 		if definition.External.Kind != 0 {
-			return nil, fmt.Errorf("Compose secret %q uses external storage; Boxr currently supports file-backed secrets only", name)
+			if definition.External.Kind != yaml.ScalarNode || definition.External.Tag != "!!bool" {
+				return nil, fmt.Errorf("Compose secret %q external must be false; external secret stores are not supported", name)
+			}
+			external, err := strconv.ParseBool(definition.External.Value)
+			if err != nil || external {
+				return nil, fmt.Errorf("Compose secret %q uses external storage; Boxr currently supports file-backed secrets only", name)
+			}
 		}
 		if definition.File == "" || strings.TrimSpace(definition.File) != definition.File ||
 			len(definition.File) > 4096 || strings.ContainsRune(definition.File, '\x00') {
@@ -343,7 +349,7 @@ func parseComposeServiceSecrets(node *yaml.Node, definitions map[string]containe
 		} else {
 			return nil, nil, fmt.Errorf("service secret %d must be a string name or a long-form mapping", index+1)
 		}
-		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: name}}}).Validate(); err != nil {
+		if err := container.ValidateSecretName(name); err != nil {
 			return nil, nil, fmt.Errorf("service secret %d: %w", index+1, err)
 		}
 		if _, exists := seen[name]; exists {
