@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -49,11 +50,81 @@ func Doctor() []Diagnostic {
 		checks = append(checks, Diagnostic{Name: "Namespace privilege", Status: DiagnosticWarn, Detail: "CAP_SYS_ADMIN is not effective; boxr run will normally be denied unless the host grants the required namespace capability"})
 	}
 
+	checks = append(checks, userNamespaceDiagnostics()...)
 	checks = append(checks, cgroupDiagnostics()...)
 	checks = append(checks, Diagnostic{
 		Name:   "Security boundary",
 		Status: DiagnosticWarn,
 		Detail: "filesystem and network are shared with the host; do not run untrusted workloads",
+	})
+	return checks
+}
+
+func userNamespaceDiagnostics() []Diagnostic {
+	checks := make([]Diagnostic, 0, 2)
+	if _, err := os.Stat("/proc/self/ns/user"); err != nil {
+		checks = append(checks, Diagnostic{
+			Name:   "User namespace",
+			Status: DiagnosticWarn,
+			Detail: "the current process cannot inspect its user namespace: " + err.Error(),
+		})
+	} else if raw, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err != nil {
+		checks = append(checks, Diagnostic{
+			Name:   "User namespace",
+			Status: DiagnosticWarn,
+			Detail: "cannot inspect the host user namespace limit: " + err.Error(),
+		})
+	} else if maximum, parseErr := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 32); parseErr != nil {
+		checks = append(checks, Diagnostic{
+			Name:   "User namespace",
+			Status: DiagnosticWarn,
+			Detail: "the host user namespace limit is not a valid integer",
+		})
+	} else if maximum == 0 {
+		checks = append(checks, Diagnostic{
+			Name:   "User namespace",
+			Status: DiagnosticError,
+			Detail: "the host has disabled creation of new user namespaces (user.max_user_namespaces is zero)",
+		})
+	} else {
+		checks = append(checks, Diagnostic{
+			Name:   "User namespace",
+			Status: DiagnosticOK,
+			Detail: fmt.Sprintf("user namespaces are enabled; user.max_user_namespaces is %d", maximum),
+		})
+	}
+
+	uidMappings, gidMappings, err := resolveUserNamespaceMappings()
+	if err != nil {
+		checks = append(checks, Diagnostic{
+			Name:   "Rootless ID mappings",
+			Status: DiagnosticWarn,
+			Detail: "could not resolve subordinate UID/GID ranges: " + err.Error(),
+		})
+		return checks
+	}
+	if len(uidMappings) == 1 && len(gidMappings) == 1 {
+		checks = append(checks, Diagnostic{
+			Name:   "Rootless ID mappings",
+			Status: DiagnosticWarn,
+			Detail: "only the invoking UID/GID can be mapped; configure subordinate ranges for this account in /etc/subuid and /etc/subgid to run as other container users",
+		})
+		return checks
+	}
+	if os.Geteuid() != 0 {
+		if _, err := findTrustedIDMapHelper("newuidmap"); err != nil {
+			checks = append(checks, Diagnostic{Name: "Rootless ID mapping helpers", Status: DiagnosticWarn, Detail: err.Error()})
+			return checks
+		}
+		if _, err := findTrustedIDMapHelper("newgidmap"); err != nil {
+			checks = append(checks, Diagnostic{Name: "Rootless ID mapping helpers", Status: DiagnosticWarn, Detail: err.Error()})
+			return checks
+		}
+	}
+	checks = append(checks, Diagnostic{
+		Name:   "Rootless ID mappings",
+		Status: DiagnosticOK,
+		Detail: fmt.Sprintf("%d UID and %d GID mapping extents are available for the invoking account", len(uidMappings), len(gidMappings)),
 	})
 	return checks
 }
