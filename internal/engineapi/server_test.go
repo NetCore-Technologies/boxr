@@ -42,7 +42,13 @@ func setupEngineAPITest(t *testing.T) *Server {
 	t.Setenv("BOXR_STATE_DIR", root+"/state")
 	t.Setenv("BOXR_IMAGE_DIR", root+"/images")
 	t.Setenv("BOXR_NETWORK_DIR", root+"/networks")
-	return New("test-version")
+	server := New("test-version")
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Errorf("close Engine API server: %v", err)
+		}
+	})
+	return server
 }
 
 func engineAPIRequest(server *Server, method, target string) *httptest.ResponseRecorder {
@@ -3840,3 +3846,189 @@ func TestDockerCreateRejectsUnsupportedSecurityOptions(t *testing.T) {
 		})
 	}
 }
+
+func createSecretEnabledEngineAPITestContainer(t *testing.T, server *Server, reference, name, source string) string {
+	t.Helper()
+	importEngineAPITestImage(t, reference)
+	body, err := json.Marshal(dockerCreateRequest{
+		Image: reference,
+		HostConfig: dockerHostConfig{
+			Secrets: []dockerSecretReference{{Name: name, Source: source}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name="+url.QueryEscape(name), bytes.NewReader(body))
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("secret create status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ID == "" {
+		t.Fatal("secret create returned an empty container ID")
+	}
+	return result.ID
+}
+
+func TestDockerCreateSecretsPersistsNamesAndStartsWithSealedDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-app:latest"
+	secretPath := filepath.Join(t.TempDir(), "db-password")
+	secretValue := []byte("test-db-password-not-persisted")
+	if err := os.WriteFile(secretPath, secretValue, 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-app", "db-password", secretPath)
+
+	record, err := state.Get(containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Options.SecretMounts) != 1 || record.Options.SecretMounts[0].Name != "db-password" {
+		t.Fatalf("persisted secret mount metadata = %#v", record.Options.SecretMounts)
+	}
+	configData, err := state.ReadEngineConfig(containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(configData, []byte(secretPath)) || bytes.Contains(configData, secretValue) {
+		t.Fatalf("private Engine config leaked a secret source path or value: %s", configData)
+	}
+	recordOptions, err := json.Marshal(record.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(recordOptions, []byte(secretPath)) || bytes.Contains(recordOptions, secretValue) {
+		t.Fatal("container record options contain a secret source path or value")
+	}
+
+	inspect := engineAPIRequest(server, http.MethodGet, "/v1.45/containers/"+containerID+"/json")
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("secret inspect status=%d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspected struct {
+		HostConfig struct {
+			Secrets []map[string]any `json:"Secrets"`
+		} `json:"HostConfig"`
+		Mounts []map[string]any `json:"Mounts"`
+	}
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspected); err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.HostConfig.Secrets) != 1 || inspected.HostConfig.Secrets[0]["Name"] != "db-password" {
+		t.Fatalf("inspect HostConfig.Secrets = %#v", inspected.HostConfig.Secrets)
+	}
+	if _, exposed := inspected.HostConfig.Secrets[0]["Source"]; exposed {
+		t.Fatalf("inspect exposed the host secret source: %#v", inspected.HostConfig.Secrets[0])
+	}
+	foundMount := false
+	for _, mount := range inspected.Mounts {
+		if mount["Type"] == "secret" && mount["Name"] == "db-password" &&
+			mount["Destination"] == "/run/secrets/db-password" && mount["Mode"] == "0400" && mount["RW"] == false {
+			foundMount = true
+		}
+		if mount["Source"] == secretPath {
+			t.Fatalf("inspect Mounts exposed the host secret source: %#v", mount)
+		}
+	}
+	if !foundMount {
+		t.Fatalf("inspect omitted the read-only /run/secrets mount: %#v", inspected.Mounts)
+	}
+
+	originalLauncher := launchEngineAPICreatedContainerWithFiles
+	defer func() { launchEngineAPICreatedContainerWithFiles = originalLauncher }()
+	var capturedArgs []string
+	var capturedSecret []byte
+	called := false
+	launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (string, string, error) {
+		called = true
+		capturedArgs = append([]string(nil), args...)
+		if len(files) != 1 {
+			t.Fatalf("start inherited %d secret descriptors, want 1", len(files))
+		}
+		if err := container.ValidateSealedSecretFiles(record.Options.SecretMounts, files); err != nil {
+			t.Fatalf("start received an invalid sealed memfd: %v", err)
+		}
+		if _, err := files[0].Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		var readErr error
+		capturedSecret, readErr = io.ReadAll(files[0])
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return "", "", nil
+	}
+	start := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/start")
+	if start.Code != http.StatusNoContent {
+		t.Fatalf("secret start status=%d body=%s", start.Code, start.Body.String())
+	}
+	if !called || !strings.Contains(strings.Join(capturedArgs, "
+"), "--internal-secret-fds") {
+		t.Fatalf("secret start did not use inherited sealed descriptors: called=%v args=%v", called, capturedArgs)
+	}
+	for _, argument := range capturedArgs {
+		if strings.Contains(argument, secretPath) || strings.Contains(argument, string(secretValue)) {
+			t.Fatalf("secret path/value leaked into start argv: %q", argument)
+		}
+	}
+	if !bytes.Equal(capturedSecret, secretValue) {
+		t.Fatalf("inherited memfd content = %q, want %q", capturedSecret, secretValue)
+	}
+}
+
+func TestDockerStartFailsClosedAfterEngineAPIServerRestart(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-restart:latest"
+	secretPath := filepath.Join(t.TempDir(), "api-token")
+	if err := os.WriteFile(secretPath, []byte("restart-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-restart", "api-token", secretPath)
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/start")
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "recreate the container") {
+		t.Fatalf("start without volatile secret cache status=%d body=%s", response.Code, response.Body.String())
+	}
+	record, err := state.Get(containerID)
+	if err != nil {
+		t.Fatalf("container record should remain available for explicit recreation: %v", err)
+	}
+	if record.Status != "created" {
+		t.Fatalf("container status changed after fail-closed start: %q", record.Status)
+	}
+}
+
+func TestDockerDeleteClosesCachedSecretDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-delete:latest"
+	secretPath := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secretPath, []byte("delete-me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-delete", "api-key", secretPath)
+	files, exists := server.containerSecretDescriptors(containerID)
+	if !exists || len(files) != 1 {
+		t.Fatalf("cached secret descriptors = %#v, exists=%v", files, exists)
+	}
+	response := engineAPIRequest(server, http.MethodDelete, "/v1.45/containers/"+containerID)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("secret container delete status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, exists := server.containerSecretDescriptors(containerID); exists {
+		t.Fatal("secret descriptors remained cached after container deletion")
+	}
+	if _, err := files[0].Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("secret memfd Stat() error=%v, want os.ErrClosed", err)
+	}
+}
+
