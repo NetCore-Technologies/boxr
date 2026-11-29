@@ -40,6 +40,84 @@ func ValidateSecretSources(mounts []SecretMount, sources []SecretSource) error {
 	return nil
 }
 
+// OpenSecretSources snapshots host-side files into fully sealed memfds. The
+// caller owns the returned descriptors and must close them after use.
+func OpenSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File, error) {
+	return openSecretSources(mounts, sources)
+}
+
+// OpenInheritedSecretFiles wraps already-inherited sealed memfds beginning at
+// firstFD and validates their names/order against the persisted mount list.
+// The returned files are owned by the caller.
+func OpenInheritedSecretFiles(mounts []SecretMount, firstFD int) ([]*os.File, error) {
+	if firstFD < 3 {
+		return nil, fmt.Errorf("secret descriptor base must be at least 3")
+	}
+	if len(mounts) > MaxSecretMounts {
+		return nil, fmt.Errorf("at most %d secret files are supported", MaxSecretMounts)
+	}
+	files := make([]*os.File, 0, len(mounts))
+	for index, mount := range mounts {
+		file := os.NewFile(uintptr(firstFD+index), fmt.Sprintf("boxr-secret-%s", mount.Name))
+		if file == nil {
+			for _, opened := range files {
+				_ = opened.Close()
+			}
+			return nil, fmt.Errorf("inherited secret descriptor %d is unavailable", firstFD+index)
+		}
+		files = append(files, file)
+	}
+	if err := ValidateSealedSecretFiles(mounts, files); err != nil {
+		for _, file := range files {
+			_ = file.Close()
+		}
+		return nil, err
+	}
+	return files, nil
+}
+
+// ValidateSealedSecretFiles verifies that each descriptor is a bounded,
+// fully-sealed memfd in the same order as the requested secret names. It does
+// not read secret bytes or close caller-owned descriptors.
+func ValidateSealedSecretFiles(mounts []SecretMount, files []*os.File) error {
+	if len(mounts) != len(files) {
+		return fmt.Errorf("configured %d secret names but received %d sealed descriptors", len(mounts), len(files))
+	}
+	if len(mounts) > MaxSecretMounts {
+		return fmt.Errorf("at most %d secret files are supported", MaxSecretMounts)
+	}
+	seen := make(map[string]struct{}, len(mounts))
+	var totalBytes int64
+	for index, mount := range mounts {
+		if err := validateSecretName(mount.Name); err != nil {
+			return fmt.Errorf("secret %d: %w", index+1, err)
+		}
+		if _, exists := seen[mount.Name]; exists {
+			return fmt.Errorf("secret name %q is duplicated", mount.Name)
+		}
+		seen[mount.Name] = struct{}{}
+		file := files[index]
+		if file == nil {
+			return fmt.Errorf("sealed descriptor for secret %q is unavailable", mount.Name)
+		}
+		info, statErr := file.Stat()
+		seals, sealErr := unix.FcntlInt(file.Fd(), unix.F_GET_SEALS, 0)
+		requiredSeals := unix.F_SEAL_WRITE | unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_SEAL
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maxSecretBytes ||
+			sealErr != nil || seals&requiredSeals != requiredSeals {
+			return fmt.Errorf("descriptor for secret %q is not a bounded, fully sealed memfd", mount.Name)
+		}
+		totalBytes += info.Size()
+		if totalBytes > maxTotalSecretBytes {
+			return fmt.Errorf("combined secrets exceed the %d-byte limit", maxTotalSecretBytes)
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("rewind sealed descriptor for secret %q: %w", mount.Name, err)
+		}
+	}
+	return nil
+}
+
 // openSecretSources snapshots host files into sealed memfds. The source paths
 // remain in the parent process only; only the sealed descriptors cross exec.
 func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File, error) {
