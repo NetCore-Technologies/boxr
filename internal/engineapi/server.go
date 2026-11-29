@@ -112,6 +112,16 @@ func (s *Server) containerSecretDescriptors(id string) ([]*os.File, bool) {
 // reconcileContainerSecretDescriptors releases volatile memfds for records
 // removed outside an API delete request, such as AutoRemove after workload exit.
 func (s *Server) reconcileContainerSecretDescriptors() {
+	s.secretMu.Lock()
+	ids := make([]string, 0, len(s.containerSecretFiles))
+	for id := range s.containerSecretFiles {
+		ids = append(ids, id)
+	}
+	s.secretMu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+
 	records, err := state.List(true)
 	if err != nil {
 		return
@@ -120,18 +130,20 @@ func (s *Server) reconcileContainerSecretDescriptors() {
 	for _, record := range records {
 		live[record.ID] = struct{}{}
 	}
-	s.secretMu.Lock()
-	defer s.secretMu.Unlock()
-	for id, files := range s.containerSecretFiles {
+
+	for _, id := range ids {
 		if _, exists := live[id]; exists {
 			continue
 		}
-		delete(s.containerSecretFiles, id)
-		for _, file := range files {
-			if file != nil {
-				_ = file.Close()
-			}
+		// Serialize reconciliation with start/delete/prune for the same ID,
+		// then re-check existence. A record can be removed after List() or
+		// recreated/changed before its transition lock is acquired.
+		unlock := s.containerTransitions.lock(id)
+		_, getErr := state.Get(id)
+		if getErr != nil && strings.Contains(getErr.Error(), "no container matches") {
+			_ = s.closeContainerSecretDescriptors(id)
 		}
+		unlock()
 	}
 }
 
