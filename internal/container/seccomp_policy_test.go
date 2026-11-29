@@ -34,10 +34,10 @@ func TestDecodeSeccompPolicyVersion1(t *testing.T) {
 
 func TestDecodeSeccompPolicyRejectsMalformedDocuments(t *testing.T) {
 	tests := map[string]string{
-		"empty": "",
-		"unknown field": `{"version":1,"defaultAction":"allow","syscalls":[],"rawBPF":[]}`,
+		"empty":             "",
+		"unknown field":     `{"version":1,"defaultAction":"allow","syscalls":[],"rawBPF":[]}`,
 		"trailing document": string(validSeccompPolicyJSON()) + `{}`,
-		"invalid JSON": `{"version":`,
+		"invalid JSON":      `{"version":`,
 	}
 	for name, input := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -53,19 +53,19 @@ func TestDecodeSeccompPolicyRejectsMalformedDocuments(t *testing.T) {
 
 func TestValidateSeccompPolicyRejectsUnsafeOrAmbiguousRules(t *testing.T) {
 	tests := map[string]*SeccompPolicy{
-		"unsupported version": {Version: 2, DefaultAction: "allow"},
-		"invalid default action": {Version: 1, DefaultAction: "trace"},
-		"unsupported architecture": {Version: 1, Architectures: []string{"386"}, DefaultAction: "allow"},
-		"duplicate architecture": {Version: 1, Architectures: []string{"amd64", "amd64"}, DefaultAction: "allow"},
-		"empty names": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Action: "errno"}}},
-		"invalid syscall name": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket()"}, Action: "errno"}}},
-		"invalid action": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "trace"}}},
+		"unsupported version":         {Version: 2, DefaultAction: "allow"},
+		"invalid default action":      {Version: 1, DefaultAction: "trace"},
+		"unsupported architecture":    {Version: 1, Architectures: []string{"386"}, DefaultAction: "allow"},
+		"duplicate architecture":      {Version: 1, Architectures: []string{"amd64", "amd64"}, DefaultAction: "allow"},
+		"empty names":                 {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Action: "errno"}}},
+		"invalid syscall name":        {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket()"}, Action: "errno"}}},
+		"invalid action":              {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "trace"}}},
 		"argument index out of range": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "errno", Args: []SeccompArgRule{{Index: 6, Op: "eq"}}}}},
-		"duplicate argument index": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "eq"}, {Index: 0, Op: "ne"}}}}},
-		"invalid operator": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "contains"}}}}},
-		"mask omitted": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "masked_eq", Value: 1}}}}},
-		"value outside mask": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "masked_eq", Value: 3, Mask: 1}}}}},
-		"mask on equality": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "eq", Value: 1, Mask: 1}}}}},
+		"duplicate argument index":    {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "eq"}, {Index: 0, Op: "ne"}}}}},
+		"invalid operator":            {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"socket"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "contains"}}}}},
+		"mask omitted":                {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "masked_eq", Value: 1}}}}},
+		"value outside mask":          {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "masked_eq", Value: 3, Mask: 1}}}}},
+		"mask on equality":            {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{{Names: []string{"clone"}, Action: "errno", Args: []SeccompArgRule{{Index: 0, Op: "eq", Value: 1, Mask: 1}}}}},
 	}
 	for name, policy := range tests {
 		t.Run(name, func(t *testing.T) {
