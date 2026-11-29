@@ -122,20 +122,34 @@ func applyLandlockReadOnlyRootFSAt(root string, writablePaths []string) error {
 }
 
 func normalizeLandlockWritablePaths(root string, paths []string) ([]string, error) {
-	root = filepath.Clean(root)
+	root, err := filepath.EvalSymlinks(filepath.Clean(root))
+	if err != nil {
+		return nil, fmt.Errorf("resolve Landlock root %q: %w", root, err)
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("inspect Landlock root %q: %w", root, err)
+	}
+	if !rootInfo.IsDir() {
+		return nil, fmt.Errorf("Landlock root %q is not a directory", root)
+	}
+
 	normalized := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || hasDotDot(path) {
 			return nil, fmt.Errorf("Landlock writable path %q must be canonical, absolute, and contain no '..'", path)
 		}
-		clean := filepath.Clean(path)
-		if clean == root {
-			return nil, fmt.Errorf("Landlock writable path %q cannot grant write access to the entire root", clean)
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve Landlock writable path %q: %w", path, err)
 		}
-		if root != "/" && !pathWithin(root, clean) {
-			return nil, fmt.Errorf("Landlock writable path %q is outside root %q", clean, root)
+		if resolved == root {
+			return nil, fmt.Errorf("Landlock writable path %q cannot grant write access to the entire root", resolved)
 		}
-		normalized[clean] = struct{}{}
+		if !pathWithin(root, resolved) {
+			return nil, fmt.Errorf("Landlock writable path %q resolves outside root %q", resolved, root)
+		}
+		normalized[resolved] = struct{}{}
 	}
 	result := make([]string, 0, len(normalized))
 	for path := range normalized {
