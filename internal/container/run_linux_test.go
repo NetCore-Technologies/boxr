@@ -203,3 +203,63 @@ func TestDropLinuxCapabilitiesVerifiesKernelPostconditionsInSubprocess(t *testin
 		t.Logf("capability drop subprocess output: %s", strings.TrimSpace(string(output)))
 	}
 }
+
+
+func TestRuntimeOptionsPipeEnforcesSizeLimit(t *testing.T) {
+	valid := `{"name":"worker"}`
+	got, err := readRuntimeOptions(strings.NewReader(valid))
+	if err != nil || string(got) != valid {
+		t.Fatalf("readRuntimeOptions(valid) = %q, %v", got, err)
+	}
+	oversized := strings.Repeat("x", maxRuntimeOptionsBytes+1)
+	if _, err := readRuntimeOptions(strings.NewReader(oversized)); err == nil ||
+		!strings.Contains(err.Error(), "exceed") {
+		t.Fatalf("readRuntimeOptions(oversized) error = %v, want bounded-read error", err)
+	}
+}
+
+func TestHelperProcessEnvironmentDoesNotExposeConfiguredSecrets(t *testing.T) {
+	options := Options{Env: []string{
+		"DB_PASSWORD=runtime-secret",
+		"API_TOKEN=runtime-token",
+		"PATH=/app/bin",
+	}}
+	inherited := []string{"HOST_SECRET=parent-value", "PATH=/host/bin"}
+	got := helperProcessEnvironment(options, inherited)
+	for _, key := range []string{"DB_PASSWORD", "API_TOKEN"} {
+		if value, ok := testEnvironmentValue(got, key); ok {
+			t.Errorf("runtime option %s leaked into helper environment: %q", key, value)
+		}
+	}
+	if value, ok := testEnvironmentValue(got, "PATH"); !ok || value != "/app/bin" {
+		t.Errorf("helper PATH = %q, present=%v; rootfs command lookup must honour the runtime PATH override", value, ok)
+	}
+	if value, ok := testEnvironmentValue(got, "HOST_SECRET"); !ok || value != "parent-value" {
+		t.Errorf("non-clear helper should retain inherited host environment: %q, present=%v", value, ok)
+	}
+
+	clean := helperProcessEnvironment(Options{
+		ClearEnv: true,
+		Env: []string{"DB_PASSWORD=runtime-secret", "PATH=/workload/bin"},
+	}, inherited)
+	if _, ok := testEnvironmentValue(clean, "HOST_SECRET"); ok {
+		t.Fatal("clear-env helper retained a host environment variable")
+	}
+	if _, ok := testEnvironmentValue(clean, "DB_PASSWORD"); ok {
+		t.Fatal("clear-env helper received a workload secret override")
+	}
+	if value, ok := testEnvironmentValue(clean, "PATH"); !ok || value != "/workload/bin" {
+		t.Errorf("clear-env helper PATH = %q, present=%v", value, ok)
+	}
+}
+
+func TestRunAsInitWithEnvPassesExplicitWorkloadEnvironment(t *testing.T) {
+	err := runAsInitWithEnv(
+		[]string{"/bin/sh", "-c", "test \"$BOXR_PIPE_SECRET\" = \"workload-only\""},
+		make(chan os.Signal),
+		[]string{"PATH=/usr/bin:/bin", "BOXR_PIPE_SECRET=workload-only"},
+	)
+	if err != nil {
+		t.Fatalf("runAsInitWithEnv() did not pass the explicit workload environment: %v", err)
+	}
+}
