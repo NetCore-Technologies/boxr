@@ -204,7 +204,6 @@ func TestDropLinuxCapabilitiesVerifiesKernelPostconditionsInSubprocess(t *testin
 	}
 }
 
-
 func TestRuntimeOptionsPipeEnforcesSizeLimit(t *testing.T) {
 	valid := `{"name":"worker"}`
 	got, err := readRuntimeOptions(strings.NewReader(valid))
@@ -240,7 +239,7 @@ func TestHelperProcessEnvironmentDoesNotExposeConfiguredSecrets(t *testing.T) {
 
 	clean := helperProcessEnvironment(Options{
 		ClearEnv: true,
-		Env: []string{"DB_PASSWORD=runtime-secret", "PATH=/workload/bin"},
+		Env:      []string{"DB_PASSWORD=runtime-secret", "PATH=/workload/bin"},
 	}, inherited)
 	if _, ok := testEnvironmentValue(clean, "HOST_SECRET"); ok {
 		t.Fatal("clear-env helper retained a host environment variable")
