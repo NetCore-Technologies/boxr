@@ -13,7 +13,7 @@ func admissionFixture() AdmissionPolicy {
 	return AdmissionPolicy{
 		Version:       1,
 		DefaultAction: "deny",
-		Rules:         []AdmissionRule{{
+		Rules: []AdmissionRule{{
 			Name:                        "approved-web",
 			Action:                      "allow",
 			ImageReferences:             []string{"registry.example/team/web:1.0"},
@@ -39,7 +39,7 @@ func admissionRequestFixture() AdmissionRequest {
 	return AdmissionRequest{
 		ImageReference: "registry.example/team/web:1.0",
 		ImageDigest:    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Options:        Options{
+		Options: Options{
 			User:             "1000:1000",
 			NetworkMode:      "none",
 			SecurityProfile:  "untrusted",
