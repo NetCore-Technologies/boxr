@@ -341,6 +341,20 @@ func Init(args []string) error {
 		return fmt.Errorf("received invalid startup signal")
 	}
 
+	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges ||
+		options.SeccompProfile != "" || options.Landlock || options.AppArmorProfile != "" || options.SELinuxLabel != "" {
+		// Credential, capability, seccomp and LSM exec-attribute operations
+		// are per-thread. Keep one OS thread through the workload fork/exec.
+		runtime.LockOSThread()
+	}
+	// Set pending LSM exec attributes while still outside the chroot and before
+	// no_new_privs, capability drops, Landlock or seccomp can restrict procfs
+	// access. The next forked workload inherits the pending attributes and the
+	// kernel validates the transition at its execve boundary.
+	if err := applyLSMExecLabels(options); err != nil {
+		return fmt.Errorf("configure workload LSM transition: %w", err)
+	}
+
 	if options.Hostname != "" {
 		if err := syscall.Sethostname([]byte(options.Hostname)); err != nil {
 			return fmt.Errorf("set container hostname: %w", err)
@@ -364,11 +378,6 @@ func Init(args []string) error {
 		if err := bringLoopbackUp(); err != nil {
 			return fmt.Errorf("configure loopback in private network namespace: %w", err)
 		}
-	}
-	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges || options.SeccompProfile != "" || options.Landlock {
-		// Linux credential, capability and seccomp syscalls apply to the
-		// calling thread. Keep the init goroutine on that thread through exec.
-		runtime.LockOSThread()
 	}
 	var finishUserSwitch func() error
 	preserveSetUID := false
