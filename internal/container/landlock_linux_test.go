@@ -78,6 +78,10 @@ func TestLandlockReadOnlyRootFSHelper(t *testing.T) {
 	root := os.Getenv("BOXR_LANDLOCK_ROOT")
 	outside := os.Getenv("BOXR_LANDLOCK_OUTSIDE")
 	writable := filepath.Join(root, "writable")
+	coverageDir := filepath.Join(writable, "coverage")
+	if err := os.MkdirAll(coverageDir, 0700); err != nil {
+		t.Fatalf("create writable coverage directory: %v", err)
+	}
 	if err := applyLandlockReadOnlyRootFSAt(root, []string{writable}); err != nil {
 		t.Fatalf("apply Landlock policy: %v", err)
 	}
@@ -114,7 +118,7 @@ func TestLandlockReadOnlyRootFSConfinesWritesAndPaths(t *testing.T) {
 
 	command := exec.Command(os.Args[0], "-test.run=^TestLandlockReadOnlyRootFSHelper$")
 	command.Env = append(os.Environ(),
-		"GOCOVERDIR=",
+		"GOCOVERDIR="+filepath.Join(root, "writable", "coverage"),
 		"BOXR_LANDLOCK_HELPER=1",
 		"BOXR_LANDLOCK_ROOT="+root,
 		"BOXR_LANDLOCK_OUTSIDE="+outside,
