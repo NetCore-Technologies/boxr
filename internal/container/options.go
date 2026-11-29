@@ -270,6 +270,7 @@ type BindMount struct {
 	Source     string `json:"source"`
 	Target     string `json:"target"`
 	ReadOnly   bool   `json:"readOnly,omitempty"`
+	IDMapped   bool   `json:"idMapped,omitempty"`
 	VolumeName string `json:"volumeName,omitempty"`
 	CopyUp     bool   `json:"copyUp,omitempty"`
 }
@@ -465,6 +466,9 @@ func (o Options) Validate() error {
 		}
 		if hasDotDot(mount.Target) {
 			return fmt.Errorf("bind mount %d target cannot contain '..'", i+1)
+		}
+		if mount.IDMapped && !o.UserNamespace {
+			return fmt.Errorf("bind mount %d: idmapped mounts require --userns", i+1)
 		}
 	}
 	for i, mount := range o.TmpfsMounts {
