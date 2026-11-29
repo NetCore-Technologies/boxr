@@ -28,17 +28,17 @@ import (
 const maxExecEnvironmentBytes = 1 << 20
 
 type execHelperConfig struct {
-	RootFS                bool                    `json:"rootFS"`
-	ReadOnlyRootFS        bool                    `json:"readOnlyRootfs,omitempty"`
-	Landlock              bool                    `json:"landlock,omitempty"`
-	LandlockWritablePaths []string                `json:"landlockWritablePaths,omitempty"`
-	User                  string                  `json:"user,omitempty"`
-	UserNamespace         bool                    `json:"userNamespace,omitempty"`
-	Workdir               string                  `json:"workdir,omitempty"`
-	Command               []string                `json:"command"`
-	DropCapabilities      []string                `json:"dropCapabilities,omitempty"`
-	NoNewPrivileges       bool                    `json:"noNewPrivileges,omitempty"`
-	SeccompProfile        string                  `json:"seccompProfile,omitempty"`
+	RootFS                bool                     `json:"rootFS"`
+	ReadOnlyRootFS        bool                     `json:"readOnlyRootfs,omitempty"`
+	Landlock              bool                     `json:"landlock,omitempty"`
+	LandlockWritablePaths []string                 `json:"landlockWritablePaths,omitempty"`
+	User                  string                   `json:"user,omitempty"`
+	UserNamespace         bool                     `json:"userNamespace,omitempty"`
+	Workdir               string                   `json:"workdir,omitempty"`
+	Command               []string                 `json:"command"`
+	DropCapabilities      []string                 `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges       bool                     `json:"noNewPrivileges,omitempty"`
+	SeccompProfile        string                   `json:"seccompProfile,omitempty"`
 	SeccompPolicy         *container.SeccompPolicy `json:"seccompPolicy,omitempty"`
 }
 
