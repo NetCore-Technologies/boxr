@@ -52,6 +52,7 @@ func Doctor() []Diagnostic {
 
 	checks = append(checks, userNamespaceDiagnostics()...)
 	checks = append(checks, landlockDiagnostics()...)
+	checks = append(checks, lsmDiagnostics()...)
 	checks = append(checks, cgroupDiagnostics()...)
 	checks = append(checks, Diagnostic{
 		Name:   "Security boundary",
@@ -217,4 +218,110 @@ func cgroupDiagnosticsAt(root string) []Diagnostic {
 		return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticWarn, Detail: "resource limits may be unavailable: " + strings.Join(missing, ", ")}}
 	}
 	return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticOK, Detail: "CPU and memory controllers are available and delegated at the cgroup root"}}
+}
+
+
+// lsmDiagnostics reports host-level Linux Security Module availability without
+// changing policy, loading modules, or attaching profiles to any process.
+func lsmDiagnostics() []Diagnostic {
+	return lsmDiagnosticsAt(
+		"/sys/kernel/security/lsm",
+		"/sys/module/apparmor/parameters/enabled",
+		"/sys/fs/selinux/enforce",
+	)
+}
+
+// lsmDiagnosticsAt keeps kernel interface paths injectable so detection can be
+// tested without depending on the host kernel or mounting securityfs.
+func lsmDiagnosticsAt(lsmPath, appArmorEnabledPath, selinuxEnforcePath string) []Diagnostic {
+	registered := make(map[string]bool)
+	if data, err := os.ReadFile(lsmPath); err == nil {
+		for _, name := range strings.Split(string(data), ",") {
+			name = strings.ToLower(strings.TrimSpace(name))
+			if name != "" {
+				registered[name] = true
+			}
+		}
+	}
+
+	return []Diagnostic{
+		appArmorDiagnostic(registered["apparmor"], appArmorEnabledPath),
+		selinuxDiagnostic(registered["selinux"], selinuxEnforcePath),
+	}
+}
+
+func appArmorDiagnostic(registered bool, enabledPath string) Diagnostic {
+	data, err := os.ReadFile(enabledPath)
+	if err == nil {
+		switch strings.ToUpper(strings.TrimSpace(string(data))) {
+		case "Y":
+			return Diagnostic{
+				Name:   "AppArmor",
+				Status: DiagnosticOK,
+				Detail: "the kernel AppArmor LSM is enabled; Boxr does not yet generate, load, or attach AppArmor profiles",
+			}
+		case "N":
+			return Diagnostic{
+				Name:   "AppArmor",
+				Status: DiagnosticWarn,
+				Detail: "the kernel AppArmor LSM is present but disabled",
+			}
+		default:
+			return Diagnostic{
+				Name:   "AppArmor",
+				Status: DiagnosticWarn,
+				Detail: "the kernel AppArmor enablement marker contains an unrecognized value",
+			}
+		}
+	}
+	if registered {
+		return Diagnostic{
+			Name:   "AppArmor",
+			Status: DiagnosticWarn,
+			Detail: "AppArmor is registered as a kernel LSM, but its enablement marker is unavailable; active enforcement cannot be confirmed",
+		}
+	}
+	return Diagnostic{
+		Name:   "AppArmor",
+		Status: DiagnosticWarn,
+		Detail: "AppArmor was not reported by the kernel LSM registry or module marker; Boxr does not load AppArmor profiles",
+	}
+}
+
+func selinuxDiagnostic(registered bool, enforcePath string) Diagnostic {
+	data, err := os.ReadFile(enforcePath)
+	if err == nil {
+		switch strings.TrimSpace(string(data)) {
+		case "1":
+			return Diagnostic{
+				Name:   "SELinux",
+				Status: DiagnosticOK,
+				Detail: "SELinux is in enforcing mode on the host; Boxr does not yet generate, load, or attach SELinux policies",
+			}
+		case "0":
+			return Diagnostic{
+				Name:   "SELinux",
+				Status: DiagnosticWarn,
+				Detail: "SELinux is in permissive mode on the host and is not enforcing policy",
+			}
+		default:
+			return Diagnostic{
+				Name:   "SELinux",
+				Status: DiagnosticWarn,
+				Detail: "the SELinux enforcement interface contains an unrecognized value",
+			}
+		}
+	}
+	if registered {
+		return Diagnostic{
+			Name:   "SELinux",
+			Status: DiagnosticWarn,
+			Detail: "SELinux is registered as a kernel LSM, but its enforcement state is unavailable",
+		}
+	}
+	return Diagnostic{
+		Name:   "SELinux",
+		Status: DiagnosticWarn,
+		Detail: "SELinux enforcement was not detected through the kernel LSM registry or enforcement interface",
+	}
 }
