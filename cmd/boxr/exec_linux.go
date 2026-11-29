@@ -28,19 +28,35 @@ import (
 const maxExecEnvironmentBytes = 1 << 20
 
 type execHelperConfig struct {
-	RootFS           bool     `json:"rootFS"`
-	User             string   `json:"user,omitempty"`
-	UserNamespace    bool     `json:"userNamespace,omitempty"`
-	Workdir          string   `json:"workdir,omitempty"`
-	Command          []string `json:"command"`
-	DropCapabilities []string `json:"dropCapabilities,omitempty"`
-	NoNewPrivileges  bool     `json:"noNewPrivileges,omitempty"`
-	SeccompProfile   string                  `json:"seccompProfile,omitempty"`
-	SeccompPolicy    *container.SeccompPolicy `json:"seccompPolicy,omitempty"`
+	RootFS                bool                    `json:"rootFS"`
+	ReadOnlyRootFS        bool                    `json:"readOnlyRootfs,omitempty"`
+	Landlock              bool                    `json:"landlock,omitempty"`
+	LandlockWritablePaths []string                `json:"landlockWritablePaths,omitempty"`
+	User                  string                  `json:"user,omitempty"`
+	UserNamespace         bool                    `json:"userNamespace,omitempty"`
+	Workdir               string                  `json:"workdir,omitempty"`
+	Command               []string                `json:"command"`
+	DropCapabilities      []string                `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges       bool                    `json:"noNewPrivileges,omitempty"`
+	SeccompProfile        string                  `json:"seccompProfile,omitempty"`
+	SeccompPolicy         *container.SeccompPolicy `json:"seccompPolicy,omitempty"`
 }
 
 // runExec starts a command in an existing container. The launcher joins the
 // target cgroup before nsenter forks, so all descendants inherit its limits.
+func execLandlockWritablePathTargets(options container.Options) []string {
+	paths := make([]string, 0, len(options.BindMounts)+len(options.TmpfsMounts))
+	for _, mount := range options.BindMounts {
+		if !mount.ReadOnly {
+			paths = append(paths, mount.Target)
+		}
+	}
+	for _, mount := range options.TmpfsMounts {
+		paths = append(paths, mount.Target)
+	}
+	return paths
+}
+
 func runExec(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("exec", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -215,15 +231,18 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		user = record.Options.User
 	}
 	helperConfig := execHelperConfig{
-		RootFS:           record.Options.RootFS != "",
-		User:             user,
-		UserNamespace:    record.Options.UserNamespace,
-		Workdir:          workdir,
-		Command:          command,
-		DropCapabilities: append([]string(nil), record.Options.DropCapabilities...),
-		NoNewPrivileges:  record.Options.NoNewPrivileges,
-		SeccompProfile:   record.Options.SeccompProfile,
-		SeccompPolicy:    record.Options.SeccompPolicy,
+		RootFS:                record.Options.RootFS != "",
+		ReadOnlyRootFS:        record.Options.ReadOnlyRootFS,
+		Landlock:              record.Options.Landlock,
+		LandlockWritablePaths: execLandlockWritablePathTargets(record.Options),
+		User:                  user,
+		UserNamespace:         record.Options.UserNamespace,
+		Workdir:               workdir,
+		Command:               command,
+		DropCapabilities:      append([]string(nil), record.Options.DropCapabilities...),
+		NoNewPrivileges:       record.Options.NoNewPrivileges,
+		SeccompProfile:        record.Options.SeccompProfile,
+		SeccompPolicy:         record.Options.SeccompPolicy,
 	}
 	if helperConfig.RootFS && helperConfig.Workdir == "" {
 		helperConfig.Workdir = record.Options.Workdir
@@ -564,6 +583,10 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "boxr exec: helper command is missing")
 		return 125
 	}
+	if helperConfig.Landlock && (!helperConfig.RootFS || !helperConfig.ReadOnlyRootFS) {
+		fmt.Fprintln(stderr, "boxr exec: invalid Landlock helper configuration")
+		return 125
+	}
 	for _, argument := range helperConfig.Command {
 		if argument == "" || strings.ContainsRune(argument, '\x00') {
 			fmt.Fprintln(stderr, "boxr exec: helper command contains an invalid argument")
@@ -631,6 +654,8 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 	}
 
 	security := container.Options{
+		ReadOnlyRootFS:   helperConfig.ReadOnlyRootFS,
+		Landlock:         helperConfig.Landlock,
 		DropCapabilities: helperConfig.DropCapabilities,
 		NoNewPrivileges:  helperConfig.NoNewPrivileges,
 		SeccompProfile:   helperConfig.SeccompProfile,
@@ -661,7 +686,7 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 			return 125
 		}
 	}
-	if err := container.ApplyExecRestrictions(security); err != nil {
+	if err := container.ApplyExecRestrictionsWithLandlockPaths(security, helperConfig.LandlockWritablePaths); err != nil {
 		fmt.Fprintf(stderr, "boxr exec: apply container security restrictions: %v\n", err)
 		return 125
 	}
