@@ -1416,7 +1416,7 @@ func TestComposeSecretDefinitionsRejectInvalidNamesAndPaths(t *testing.T) {
 		"bad name":     {File: "./secret"},
 		"empty file":   {File: ""},
 		"whitespace":   {File: " ./secret"},
-		"embedded NUL": {File: "secret\\x00file"},
+		"embedded NUL": {File: "secret\x00file"},
 		"external":     {File: "./secret", External: yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}},
 	} {
 		t.Run(name, func(t *testing.T) {
