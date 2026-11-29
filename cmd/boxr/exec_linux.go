@@ -35,7 +35,8 @@ type execHelperConfig struct {
 	Command          []string `json:"command"`
 	DropCapabilities []string `json:"dropCapabilities,omitempty"`
 	NoNewPrivileges  bool     `json:"noNewPrivileges,omitempty"`
-	SeccompProfile   string   `json:"seccompProfile,omitempty"`
+	SeccompProfile   string                  `json:"seccompProfile,omitempty"`
+	SeccompPolicy    *container.SeccompPolicy `json:"seccompPolicy,omitempty"`
 }
 
 // runExec starts a command in an existing container. The launcher joins the
@@ -222,6 +223,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 		DropCapabilities: append([]string(nil), record.Options.DropCapabilities...),
 		NoNewPrivileges:  record.Options.NoNewPrivileges,
 		SeccompProfile:   record.Options.SeccompProfile,
+		SeccompPolicy:    record.Options.SeccompPolicy,
 	}
 	if helperConfig.RootFS && helperConfig.Workdir == "" {
 		helperConfig.Workdir = record.Options.Workdir
@@ -632,6 +634,7 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 		DropCapabilities: helperConfig.DropCapabilities,
 		NoNewPrivileges:  helperConfig.NoNewPrivileges,
 		SeccompProfile:   helperConfig.SeccompProfile,
+		SeccompPolicy:    helperConfig.SeccompPolicy,
 	}
 	runtime.LockOSThread()
 	if err := container.ValidateUserSpecForNamespace(helperConfig.User, helperConfig.UserNamespace); err != nil {
