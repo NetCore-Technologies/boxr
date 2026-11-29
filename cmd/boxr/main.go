@@ -2580,6 +2580,7 @@ Usage:
   boxr deploy down [--time 10s] [--remove] STACK
   boxr deploy example
   boxr features [--json]
+  boxr admission validate POLICY.json
   boxr completion bash|zsh|fish|powershell
   boxr help
 
@@ -4187,7 +4188,7 @@ func runCompletion(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: boxr completion bash|zsh|fish|powershell")
 		return 2
 	}
-	commands := "daemon pull push build images tag rmi container compose create start restart rename run exec ps inspect stop kill wait logs network volume image stats rm events prune info system doctor support-bundle rootfs config deploy features version help completion"
+	commands := "daemon pull push build images tag rmi container compose create start restart rename run exec ps inspect stop kill wait logs network volume image stats rm events prune info system doctor admission support-bundle rootfs config deploy features version help completion"
 	switch args[0] {
 	case "bash":
 		fmt.Fprintf(stdout, `_boxr_complete() { COMPREPLY=($(compgen -W "%s" -- "${COMP_WORDS[COMP_CWORD]}")); }
