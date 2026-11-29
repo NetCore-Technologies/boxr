@@ -97,7 +97,7 @@ func TestDoctorIncludesPlatformAndSecurityChecks(t *testing.T) {
 	for _, check := range checks {
 		seen[check.Name] = true
 	}
-	for _, required := range []string{"User namespace", "Rootless ID mappings", "Landlock", "AppArmor", "SELinux", "cgroup v2"} {
+	for _, required := range []string{"User namespace", "Rootless ID mappings", "Landlock", "AppArmor", "SELinux", "Capability sets", "Ambient capabilities", "cgroup v2"} {
 		if !seen[required] {
 			t.Errorf("Doctor() omitted the %q readiness check: %#v", required, checks)
 		}
