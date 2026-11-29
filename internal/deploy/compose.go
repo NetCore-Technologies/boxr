@@ -20,10 +20,16 @@ type composeDocument struct {
 	Services map[string]composeService `yaml:"services"`
 	Networks map[string]composeNetwork `yaml:"networks"`
 	Volumes  map[string]composeVolume  `yaml:"volumes"`
+	Secrets  map[string]composeSecret  `yaml:"secrets"`
 }
 
 type composeVolume struct {
 	Name     string    `yaml:"name"`
+	External yaml.Node `yaml:"external"`
+}
+
+type composeSecret struct {
+	File     string    `yaml:"file"`
 	External yaml.Node `yaml:"external"`
 }
 
@@ -70,6 +76,7 @@ type composeService struct {
 	ReadOnly        bool      `yaml:"read_only"`
 	CapDrop         yaml.Node `yaml:"cap_drop"`
 	SecurityOpt     yaml.Node `yaml:"security_opt"`
+	Secrets         yaml.Node `yaml:"secrets"`
 }
 
 // decodeCompose reads the deliberately supported Compose subset into Boxr's
@@ -144,6 +151,10 @@ func decodeCompose(data []byte, path string) (File, error) {
 	if err != nil {
 		return result, fmt.Errorf("resolve Compose file directory: %w", err)
 	}
+	secretDefinitions, err := parseComposeSecretDefinitions(document.Secrets, baseDir)
+	if err != nil {
+		return result, err
+	}
 
 	result = File{
 		Version:  1,
@@ -151,7 +162,7 @@ func decodeCompose(data []byte, path string) (File, error) {
 		Services: make(map[string]Service, len(document.Services)),
 	}
 	for name, source := range document.Services {
-		service, err := convertComposeService(name, source, networkNames, document.Networks, volumeNames, baseDir)
+		service, err := convertComposeService(name, source, networkNames, document.Networks, volumeNames, secretDefinitions, baseDir)
 		if err != nil {
 			return File{}, fmt.Errorf("Compose service %q: %w", name, err)
 		}
@@ -244,6 +255,111 @@ func composeExternalNetworkName(key string, network composeNetwork) (string, err
 	return name, nil
 }
 
+func parseComposeSecretDefinitions(definitions map[string]composeSecret, baseDir string) (map[string]container.SecretSource, error) {
+	result := make(map[string]container.SecretSource, len(definitions))
+	if len(definitions) > container.MaxSecretMounts {
+		return nil, fmt.Errorf("Compose defines %d secrets; maximum is %d", len(definitions), container.MaxSecretMounts)
+	}
+	for name, definition := range definitions {
+		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: name}}}).Validate(); err != nil {
+			return nil, fmt.Errorf("Compose secret %q: %w", name, err)
+		}
+		if definition.External.Kind != 0 {
+			return nil, fmt.Errorf("Compose secret %q uses external storage; Boxr currently supports file-backed secrets only", name)
+		}
+		if definition.File == "" || strings.TrimSpace(definition.File) != definition.File ||
+			len(definition.File) > 4096 || strings.ContainsRune(definition.File, '\x00') {
+			return nil, fmt.Errorf("Compose secret %q must define a clean file path", name)
+		}
+		path := definition.File
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(baseDir, path)
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil || filepath.Clean(absolute) != absolute {
+			return nil, fmt.Errorf("Compose secret %q has an invalid file path", name)
+		}
+		result[name] = container.SecretSource{Name: name, Path: absolute}
+	}
+	return result, nil
+}
+
+func parseComposeServiceSecrets(node *yaml.Node, definitions map[string]container.SecretSource) ([]container.SecretMount, []container.SecretSource, error) {
+	if node.Kind == 0 {
+		return nil, nil, nil
+	}
+	if node.Kind != yaml.SequenceNode || len(node.Content) > container.MaxSecretMounts {
+		return nil, nil, fmt.Errorf("service secrets must be a list with at most %d entries", container.MaxSecretMounts)
+	}
+	mounts := make([]container.SecretMount, 0, len(node.Content))
+	sources := make([]container.SecretSource, 0, len(node.Content))
+	seen := make(map[string]struct{}, len(node.Content))
+	for index, item := range node.Content {
+		name := ""
+		if item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
+			name = item.Value
+		} else if item.Kind == yaml.MappingNode {
+			values := make(map[string]*yaml.Node, len(item.Content)/2)
+			for field := 0; field+1 < len(item.Content); field += 2 {
+				key, value := item.Content[field], item.Content[field+1]
+				if key.Kind != yaml.ScalarNode || value.Kind == 0 {
+					return nil, nil, fmt.Errorf("service secret %d has an invalid mapping", index+1)
+				}
+				switch key.Value {
+				case "source", "target", "uid", "gid", "mode":
+				default:
+					return nil, nil, fmt.Errorf("service secret %d uses unsupported field %q", index+1, key.Value)
+				}
+				if _, exists := values[key.Value]; exists {
+					return nil, nil, fmt.Errorf("service secret %d repeats field %q", index+1, key.Value)
+				}
+				values[key.Value] = value
+			}
+			sourceNode := values["source"]
+			if sourceNode == nil || sourceNode.Kind != yaml.ScalarNode || sourceNode.Tag != "!!str" {
+				return nil, nil, fmt.Errorf("service secret %d must define a string source", index+1)
+			}
+			name = sourceNode.Value
+			if target := values["target"]; target != nil {
+				if target.Kind != yaml.ScalarNode || target.Tag != "!!str" || target.Value != name {
+					return nil, nil, fmt.Errorf("service secret %q target must match its source name", name)
+				}
+			}
+			for _, field := range []string{"uid", "gid"} {
+				if values[field] != nil {
+					return nil, nil, fmt.Errorf("service secret %q custom %s is not supported; Boxr assigns secret files to the configured workload user", name, field)
+				}
+			}
+			if mode := values["mode"]; mode != nil {
+				if mode.Kind != yaml.ScalarNode || mode.Tag != "!!int" {
+					return nil, nil, fmt.Errorf("service secret %q mode must be an octal integer", name)
+				}
+				modeValue := strings.TrimPrefix(strings.ToLower(mode.Value), "0o")
+				parsed, err := strconv.ParseUint(modeValue, 8, 32)
+				if err != nil || parsed != 0400 {
+					return nil, nil, fmt.Errorf("service secret %q mode must be 0400; Boxr never exposes secret files as group/other readable", name)
+				}
+			}
+		} else {
+			return nil, nil, fmt.Errorf("service secret %d must be a string name or a long-form mapping", index+1)
+		}
+		if err := (container.Options{SecretMounts: []container.SecretMount{{Name: name}}}).Validate(); err != nil {
+			return nil, nil, fmt.Errorf("service secret %d: %w", index+1, err)
+		}
+		if _, exists := seen[name]; exists {
+			return nil, nil, fmt.Errorf("service secret %q is listed more than once", name)
+		}
+		seen[name] = struct{}{}
+		source, exists := definitions[name]
+		if !exists {
+			return nil, nil, fmt.Errorf("service secret %q has no file-backed top-level definition", name)
+		}
+		mounts = append(mounts, container.SecretMount{Name: name})
+		sources = append(sources, source)
+	}
+	return mounts, sources, nil
+}
+
 func parseComposeSecurityOptions(node *yaml.Node) ([]string, error) {
 	if node.Kind == 0 {
 		return nil, nil
@@ -263,7 +379,7 @@ func parseComposeSecurityOptions(node *yaml.Node) ([]string, error) {
 	return values, nil
 }
 
-func convertComposeService(name string, source composeService, networkNames map[string]string, networks map[string]composeNetwork, volumeNames map[string]string, baseDir string) (Service, error) {
+func convertComposeService(name string, source composeService, networkNames map[string]string, networks map[string]composeNetwork, volumeNames map[string]string, secretDefinitions map[string]container.SecretSource, baseDir string) (Service, error) {
 	var result Service
 	if source.Image == "" {
 		if source.Build.Kind != 0 {
@@ -369,6 +485,10 @@ func convertComposeService(name string, source composeService, networkNames map[
 	if err != nil {
 		return result, err
 	}
+	secretMounts, secretSources, err := parseComposeServiceSecrets(&source.Secrets, secretDefinitions)
+	if err != nil {
+		return result, err
+	}
 	namedVolumes, bindMounts, tmpfsMounts, err := parseComposeVolumeMounts(&source.Volumes, volumeNames, baseDir)
 	if err != nil {
 		return result, err
@@ -389,6 +509,7 @@ func convertComposeService(name string, source composeService, networkNames map[
 		TmpfsMounts:      tmpfsMounts,
 		ReadOnlyRootFS:   source.ReadOnly,
 		DropCapabilities: capabilityDrops,
+		SecretMounts:    secretMounts,
 		Healthcheck:      healthcheck,
 		StopSignal:       stopSignal,
 		User:             user,
@@ -407,6 +528,7 @@ func convertComposeService(name string, source composeService, networkNames map[
 		ClearImageCommand:  clearImageCommand,
 		Entrypoint:         entrypoint,
 		Options:            options,
+		SecretSources:      secretSources,
 		DependsOn:          dependencies,
 		DependsOnHealthy:   healthyDependencies,
 		DependsOnCompleted: completedDependencies,
