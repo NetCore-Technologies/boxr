@@ -505,7 +505,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.BoolVar(&opts.ReadOnlyRootFS, "read-only-rootfs", opts.ReadOnlyRootFS, "remount the root filesystem read-only")
 	flags.BoolVar(&opts.MountProc, "mount-proc", opts.MountProc, "mount a fresh proc filesystem inside rootfs")
 	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw][:idmap] (idmap requires --userns; repeatable)")
-	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw] (repeatable)")
+	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw][:idmap] (idmap requires --userns)")
 	flags.Var(&tmpfs, "tmpfs", "mount tmpfs at TARGET[:SIZE[:MODE]] (repeatable; requires --rootfs)")
 	flags.StringVar(&opts.NetworkMode, "network", opts.NetworkMode, "network namespace mode: host, none, or bridge")
 	flags.StringVar(&opts.NetworkName, "network-name", opts.NetworkName, "managed bridge network to join when --network=bridge")
@@ -2352,6 +2352,7 @@ Run options:
   --read-only-rootfs make the selected root filesystem read-only
   --mount-proc      mount a new proc filesystem inside rootfs
   --mount SRC:DST[:ro|rw][:idmap] bind mount a host path; idmap requires --userns
+  --volume NAME:DST[:ro|rw][:idmap] bind mount a named volume
   --tmpfs DST[:SIZE[:MODE]] mount a bounded tmpfs (repeatable)
   --network host|none|bridge use host, isolated, or managed IPv4 bridge networking
   --network-name NAME  select a managed bridge when --network bridge
