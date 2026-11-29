@@ -21,7 +21,7 @@ func seccompSyscallNumber(name string) (uint32, bool) {
 		"openat2": unix.SYS_OPENAT2, "memfd_create": unix.SYS_MEMFD_CREATE,
 		"execve": unix.SYS_EXECVE, "execveat": unix.SYS_EXECVEAT,
 		"landlock_create_ruleset": unix.SYS_LANDLOCK_CREATE_RULESET,
-		"landlock_add_rule": unix.SYS_LANDLOCK_ADD_RULE, "landlock_restrict_self": unix.SYS_LANDLOCK_RESTRICT_SELF,
+		"landlock_add_rule":       unix.SYS_LANDLOCK_ADD_RULE, "landlock_restrict_self": unix.SYS_LANDLOCK_RESTRICT_SELF,
 		"mmap": unix.SYS_MMAP, "mprotect": unix.SYS_MPROTECT, "futex": unix.SYS_FUTEX,
 		"ioctl": unix.SYS_IOCTL, "prctl": unix.SYS_PRCTL, "fcntl": unix.SYS_FCNTL,
 	}
