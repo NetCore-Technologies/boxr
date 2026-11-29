@@ -34,7 +34,7 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 025. CPU weight
 026. block I/O weight
 027. PID count limit
-028. cgroup v2 controller delegation checks
+028. cgroup v2 controller delegation checks support an explicit BOXR_CGROUP_ROOT override validated against the cgroup v2 filesystem and fail closed when requested controllers are not delegated
 029. cgroup rollback on failed setup
 030. cgroup cleanup after exit
 031. namespace startup barrier
