@@ -387,7 +387,6 @@ func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
 	}
 }
 
-
 func TestJSONSchemaDescribesAdmissionPolicyPath(t *testing.T) {
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
