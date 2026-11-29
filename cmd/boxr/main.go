@@ -511,7 +511,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.NetworkName, "network-name", opts.NetworkName, "managed bridge network to join when --network=bridge")
 	flags.Var(&publish, "publish", "publish host port to a container port: [HOST_IP:]HOST_PORT:CONTAINER_PORT[/tcp|udp] (repeatable)")
 	flags.Var(&publish, "p", "alias for --publish (repeatable)")
-	flags.BoolVar(&opts.UserNamespace, "userns", opts.UserNamespace, "map the invoking UID/GID to root inside a private user namespace")
+	flags.BoolVar(&opts.UserNamespace, "userns", opts.UserNamespace, "enable a private user namespace with subordinate UID/GID ranges from /etc/subuid and /etc/subgid")
 	flags.BoolVar(&opts.NoNewPrivileges, "no-new-privileges", opts.NoNewPrivileges, "prevent execve from gaining additional privileges")
 	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "built-in syscall filter profile: baseline")
 	flags.StringVar(&opts.SecurityProfile, "security-profile", opts.SecurityProfile, "mandatory security preset: default, baseline, restricted, or untrusted")
@@ -2344,7 +2344,7 @@ Run options:
   --network host|none|bridge use host, isolated, or managed IPv4 bridge networking
   --network-name NAME  select a managed bridge when --network bridge
   --publish, -p SPEC  publish [HOST_IP:]HOST_PORT:CONTAINER_PORT[/tcp|udp] (bridge only)
-  --userns          map the invoking UID/GID to root in a private user namespace
+  --userns          enable a private user namespace with subordinate UID/GID mappings
   --cap-drop NAME   remove a Linux capability, or ALL (repeatable)
   --no-new-privileges block privilege gain through execve
   --seccomp-profile baseline deny selected high-risk syscalls (Linux)
