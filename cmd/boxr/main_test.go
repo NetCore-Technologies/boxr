@@ -4687,6 +4687,57 @@ func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
 	}
 }
 
+func TestDeployUpDryRunValidatesAndRedactsComposeSecretSources(t *testing.T) {
+	directory := t.TempDir()
+	secretPath := filepath.Join(directory, "database-password")
+	const secretValue = "must-never-appear-in-the-deploy-plan"
+	if err := os.WriteFile(secretPath, []byte(secretValue), 0600); err != nil {
+		t.Fatal(err)
+	}
+	composePath := filepath.Join(directory, "compose.yaml")
+	compose := `name: secret-dry-run
+services:
+  api:
+    image: alpine:3.21
+    network_mode: none
+    secrets:
+      - database-password
+secrets:
+  database-password:
+    file: ./database-password
+`
+	if err := os.WriteFile(composePath, []byte(compose), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	code := run([]string{"deploy", "up", "--dry-run", composePath}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("deploy up --dry-run returned %d: %s", code, stderr.String())
+	}
+	for _, sensitive := range []string{secretPath, secretValue} {
+		if strings.Contains(output.String(), sensitive) || strings.Contains(stderr.String(), sensitive) {
+			t.Errorf("deployment dry-run exposed %q; stdout=%s stderr=%s", sensitive, output.String(), stderr.String())
+		}
+	}
+	if !strings.Contains(output.String(), "secret-dry-run") {
+		t.Fatalf("deployment plan omitted project name: %s", output.String())
+	}
+
+	if err := os.Chmod(secretPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	code = run([]string{"deploy", "up", "--dry-run", composePath}, &output, &stderr)
+	if code == 0 {
+		t.Fatal("deployment dry-run accepted a group/other-readable secret source")
+	}
+	if strings.Contains(stderr.String(), secretPath) || strings.Contains(stderr.String(), secretValue) {
+		t.Fatalf("secret validation error exposed source path or value: %s", stderr.String())
+	}
+}
+
 func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
 	file := deploy.File{Services: map[string]deploy.Service{
 		"api": {
