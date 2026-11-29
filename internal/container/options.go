@@ -440,6 +440,9 @@ func (o Options) Validate() error {
 			return fmt.Errorf("rootfs must be an absolute directory other than the host root /")
 		}
 	}
+	if o.Landlock && runtime.GOOS != "linux" {
+		return fmt.Errorf("--landlock is supported only on Linux")
+	}
 	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
 		return fmt.Errorf("Landlock rootfs policy requires --rootfs and --read-only-rootfs")
 	}
