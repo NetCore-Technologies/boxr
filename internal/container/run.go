@@ -31,6 +31,18 @@ func Run(command string, args []string, options Options) error {
 const maxRuntimeOptionsBytes = 1 << 20
 
 func childProcessEnvironment(options Options, inherited []string) []string {
+	// BOXR_ADMISSION_POLICY is a host-side control plane setting. Do not
+	// propagate it to the workload unless the caller explicitly supplies an
+	// Options.Env entry with that name.
+	filteredInherited := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && name == "BOXR_ADMISSION_POLICY" {
+			continue
+		}
+		filteredInherited = append(filteredInherited, entry)
+	}
+	inherited = filteredInherited
 	if options.ClearEnv {
 		defaults := []string{
 			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
