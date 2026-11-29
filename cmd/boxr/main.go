@@ -3951,6 +3951,7 @@ var implementedFeatures = []string{
 	"AppArmor host LSM enabled-state diagnostics",
 	"SELinux host enforcing and permissive diagnostics",
 	"per-workload AppArmor and SELinux exec-boundary security transitions",
+	"Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies",
 }
 
 func printFeatures(stdout io.Writer) {
