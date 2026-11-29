@@ -363,7 +363,7 @@ func normalizeRunImageArgument(args []string) []string {
 
 func createFlagTakesValue(name string) bool {
 	switch name {
-	case "--config", "--image", "--name", "--restart", "--restart-max-retries", "--restart-delay",
+	case "--config", "--image", "--name", "--user", "--restart", "--restart-max-retries", "--restart-delay",
 		"--hostname", "--memory", "--memory-high", "--memory-low", "--memory-min", "--memory-swap",
 		"--cpus", "--cpu-weight", "--io-weight", "--pids-limit", "--workdir", "--rootfs",
 		"--overlay-dir", "--mount", "--volume", "--tmpfs", "--network", "--network-name",
