@@ -43,6 +43,12 @@ func validateSecretName(name string) error {
 	return nil
 }
 
+// ValidateSecretName validates a Docker/Compose-compatible secret identifier
+// without requiring a root filesystem or starting a container.
+func ValidateSecretName(name string) error {
+	return validateSecretName(name)
+}
+
 // Options configures a container process. Resource limits are opt-in. The
 // default filesystem and network modes intentionally preserve the original
 // boxr v0.1 behaviour unless a root filesystem or isolated network is asked for.
