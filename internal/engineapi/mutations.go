@@ -1019,8 +1019,11 @@ func dockerOptions(host dockerHostConfig) (container.Options, error) {
 		options.MemorySwapMaxBytes = host.Memory
 		options.MemorySwapMaxSet = host.Memory > 0
 	}
-	if host.Privileged || host.PublishAllPorts || len(host.CapAdd) > 0 || len(host.Devices) > 0 || len(host.SecurityOpt) > 0 || len(host.Tmpfs) > 0 {
-		return options, fmt.Errorf("Privileged, CapAdd, Devices, SecurityOpt, legacy Tmpfs and PublishAllPorts are not supported by Engine API create")
+	if host.Privileged || host.PublishAllPorts || len(host.CapAdd) > 0 || len(host.Devices) > 0 || len(host.Tmpfs) > 0 {
+		return options, fmt.Errorf("Privileged, CapAdd, Devices, legacy Tmpfs and PublishAllPorts are not supported by Engine API create")
+	}
+	if err := container.ApplySecurityOptions(&options, host.SecurityOpt); err != nil {
+		return options, fmt.Errorf("HostConfig.SecurityOpt: %w", err)
 	}
 	if host.RestartPolicy.Name == "" {
 		options.RestartPolicy = "no"
