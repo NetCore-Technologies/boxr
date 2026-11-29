@@ -3847,19 +3847,19 @@ func TestDockerCreateRejectsUnsupportedSecurityOptions(t *testing.T) {
 	}
 }
 
-func createSecretEnabledEngineAPITestContainer(t *testing.T, server *Server, reference, name, source string) string {
+func createSecretEnabledEngineAPITestContainer(t *testing.T, server *Server, reference, containerName, secretName, source string) string {
 	t.Helper()
 	importEngineAPITestImage(t, reference)
 	body, err := json.Marshal(dockerCreateRequest{
 		Image: reference,
 		HostConfig: dockerHostConfig{
-			Secrets: []dockerSecretReference{{Name: name, Source: source}},
+			Secrets: []dockerSecretReference{{Name: secretName, Source: source}},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name="+url.QueryEscape(name), bytes.NewReader(body))
+	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name="+url.QueryEscape(containerName), bytes.NewReader(body))
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {
