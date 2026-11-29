@@ -40,9 +40,25 @@ func DropExecCapabilities(options Options, preserveSetUID bool) error {
 // ApplyExecRestrictions installs no-new-privileges and seccomp after any UID
 // transition, so custom filters cannot accidentally block the setuid syscall.
 func ApplyExecRestrictions(options Options) error {
-	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" {
+	return ApplyExecRestrictionsWithLandlockPaths(options, landlockWritablePathTargets(options))
+}
+
+// ApplyExecRestrictionsWithLandlockPaths installs the same filesystem and
+// syscall restrictions for an additional process entering an existing
+// container. The caller supplies mount targets after entering/chrooting into
+// the container root, so Landlock never receives host-side source paths.
+func ApplyExecRestrictionsWithLandlockPaths(options Options, writablePaths []string) error {
+	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" || options.Landlock {
 		if err := setNoNewPrivileges(); err != nil {
 			return fmt.Errorf("set no-new-privileges: %w", err)
+		}
+	}
+	if options.Landlock {
+		if !options.ReadOnlyRootFS {
+			return fmt.Errorf("Landlock exec policy requires a read-only rootfs")
+		}
+		if err := applyLandlockReadOnlyRootFSAt("/", writablePaths); err != nil {
+			return fmt.Errorf("apply Landlock filesystem policy: %w", err)
 		}
 	}
 	if options.SeccompProfile != "" {
@@ -51,6 +67,19 @@ func ApplyExecRestrictions(options Options) error {
 		}
 	}
 	return nil
+}
+
+func landlockWritablePathTargets(options Options) []string {
+	paths := make([]string, 0, len(options.BindMounts)+len(options.TmpfsMounts))
+	for _, mount := range options.BindMounts {
+		if !mount.ReadOnly {
+			paths = append(paths, mount.Target)
+		}
+	}
+	for _, mount := range options.TmpfsMounts {
+		paths = append(paths, mount.Target)
+	}
+	return paths
 }
 
 // PrepareExecUser resolves an exec USER against the container root filesystem.
