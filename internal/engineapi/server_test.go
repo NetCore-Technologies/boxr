@@ -3775,3 +3775,52 @@ func TestDockerContainerInspectPreservesTTYAndStdinConfig(t *testing.T) {
 		}
 	}
 }
+
+
+func TestDockerCreateMapsSupportedSecurityOptions(t *testing.T) {
+	server := setupEngineAPITest(t)
+	const reference = "registry.example/team/lsm-app:latest"
+	importEngineAPITestImage(t, reference)
+	body := `{"Image":"registry.example/team/lsm-app:latest","HostConfig":{"SecurityOpt":["apparmor=container-default","no-new-privileges=true"]}}`
+	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name=lsm-app", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	record, err := state.Get(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Remove(record.ID)
+	if record.Options.AppArmorProfile != "container-default" || !record.Options.NoNewPrivileges {
+		t.Fatalf("persisted security options = %#v", record.Options)
+	}
+}
+
+func TestDockerCreateRejectsUnsupportedSecurityOptions(t *testing.T) {
+	server := setupEngineAPITest(t)
+	for _, value := range []string{"apparmor=unconfined", "seccomp=unconfined", "label=disable", "no-new-privileges=maybe"} {
+		t.Run(value, func(t *testing.T) {
+			body, err := json.Marshal(map[string]any{
+				"Image": "alpine:latest",
+				"HostConfig": map[string]any{"SecurityOpt": []string{value}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("create with %q status=%d body=%s, want 400", value, response.Code, response.Body.String())
+			}
+		})
+	}
+}
