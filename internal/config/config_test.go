@@ -276,7 +276,6 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	}
 }
 
-
 func TestConfigLoadsLSMExecutionLabels(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lsm-run.json")
 	data := []byte(`{
@@ -299,7 +298,6 @@ func TestConfigLoadsLSMExecutionLabels(t *testing.T) {
 		t.Fatalf("loaded LSM options = %#v", loaded.Options)
 	}
 }
-
 
 func TestJSONSchemaDescribesLSMExecutionLabels(t *testing.T) {
 	var schema struct {
