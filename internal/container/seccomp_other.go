@@ -11,6 +11,8 @@ func applySeccompProfile(profile string) error {
 	return fmt.Errorf("seccomp profiles are only available on Linux")
 }
 
+func seccompSyscallSupported(name string) bool { return false }
+
 func seccompProfileSupported(profile string) bool { return profile == "" }
 
 func applySeccompOptions(options Options) error {
