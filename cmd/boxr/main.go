@@ -6530,7 +6530,7 @@ func runDetachedContainer(args []string, stdout, stderr io.Writer, secretFiles [
 		fmt.Fprintf(stderr, "boxr run --detach: create startup handshake: %v\n", err)
 		return 1
 	}
-	childArgs := append([]string{"__boxr-detached-run"}, args...)
+	childArgs := []string{"__boxr-detached-run"}
 	extraFiles := []*os.File{writer}
 	if len(secretFiles) > 0 {
 		// fd 3 is the detached-start handshake; sealed secret descriptors move
@@ -6538,6 +6538,7 @@ func runDetachedContainer(args []string, stdout, stderr io.Writer, secretFiles [
 		childArgs = append(childArgs, "--internal-secret-fd-base=4")
 		extraFiles = append(extraFiles, secretFiles...)
 	}
+	childArgs = append(childArgs, args...)
 	command := exec.Command(executable, childArgs...)
 	command.Stdout = logFile
 	command.Stderr = logFile
