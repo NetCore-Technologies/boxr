@@ -98,7 +98,7 @@ func TestChildProcessEnvironmentDropsHostVariablesForBuilds(t *testing.T) {
 	values := childProcessEnvironment(Options{
 		ClearEnv: true,
 		Env:      []string{"BUILD_MODE=release", "PATH=/build/bin"},
-	}, []string{"HOST_SECRET=should-not-leak", "PATH=/host/bin", "HOME=/home/test"})
+	}, []string{"HOST_SECRET=should-not-leak", "BOXR_ADMISSION_POLICY=/etc/boxr/host-policy.json", "PATH=/host/bin", "HOME=/home/test"})
 	if got, ok := testEnvironmentValue(values, "HOST_SECRET"); ok {
 		t.Fatalf("host secret leaked into build environment: %q", got)
 	}
@@ -110,6 +110,18 @@ func TestChildProcessEnvironmentDropsHostVariablesForBuilds(t *testing.T) {
 	}
 	if got, ok := testEnvironmentValue(values, "BUILD_MODE"); !ok || got != "release" {
 		t.Fatalf("BUILD_MODE = %q, present=%v", got, ok)
+	}
+	if got, ok := testEnvironmentValue(values, "BOXR_ADMISSION_POLICY"); ok {
+		t.Fatalf("host admission policy path leaked into workload environment: %q", got)
+	}
+}
+
+func TestChildProcessEnvironmentAllowsExplicitAdmissionVariableOverride(t *testing.T) {
+	values := childProcessEnvironment(Options{
+		Env: []string{"BOXR_ADMISSION_POLICY=/workload/explicit-policy.json"},
+	}, []string{"PATH=/usr/bin", "BOXR_ADMISSION_POLICY=/etc/boxr/host-policy.json"})
+	if got, ok := testEnvironmentValue(values, "BOXR_ADMISSION_POLICY"); !ok || got != "/workload/explicit-policy.json" {
+		t.Fatalf("explicit workload policy variable = %q, present=%v", got, ok)
 	}
 }
 
