@@ -454,6 +454,8 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	var configEnv []string
 	var env, envFiles, capDrop, mounts, tmpfs, labels, volumes, publish, secrets envList
 	var dryRun bool
+	var internalSecretFDs bool
+	internalSecretFDBase := 3
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "--config=") {
 			configPath = strings.TrimPrefix(arg, "--config=")
@@ -509,6 +511,8 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.SetOutput(stderr)
 	var existingID string
 	flags.StringVar(&existingID, "internal-existing-id", "", "internal Engine API existing container identity")
+	flags.BoolVar(&internalSecretFDs, "internal-secret-fds", false, "internal sealed secret descriptor handoff")
+	flags.IntVar(&internalSecretFDBase, "internal-secret-fd-base", 3, "internal inherited secret descriptor base")
 	flags.Usage = func() {
 		if createOnly {
 			fmt.Fprintln(stderr, "Usage: boxr create [options] IMAGE [COMMAND [ARG...]]")
@@ -637,6 +641,26 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		opts.Labels = existingRecord.Labels
 		opts.Name = existingRecord.Name
 		imageReference = savedImage
+	}
+	var sealedSecretFiles []*os.File
+	if internalSecretFDs {
+		if !detached || dryRun || createOnly || existingID == "" {
+			fmt.Fprintln(stderr, "boxr run: inherited secret descriptors require an internal detached existing-container start")
+			return 2
+		}
+		sealedSecretFiles, err = container.OpenInheritedSecretFiles(opts.SecretMounts, internalSecretFDBase)
+		if err != nil {
+			fmt.Fprintf(stderr, "boxr run: inherited secret descriptors: %v\n", err)
+			return 2
+		}
+		defer func() {
+			for _, file := range sealedSecretFiles {
+				_ = file.Close()
+			}
+		}()
+	} else if internalSecretFDBase != 3 {
+		fmt.Fprintln(stderr, "boxr run: internal secret descriptor base requires --internal-secret-fds")
+		return 2
 	}
 	if restartDelay != 0 {
 		if restartDelay%time.Millisecond != 0 {
