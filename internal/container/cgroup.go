@@ -20,11 +20,12 @@ func applyCgroup(pid int, options Options) (func() error, error) {
 	if !hasCgroupConfiguration(options) {
 		return nil, nil
 	}
-	root, err := resolveCgroupRoot(os.Getenv("BOXR_CGROUP_ROOT"))
+	requestedRoot := os.Getenv("BOXR_CGROUP_ROOT")
+	root, err := resolveCgroupRoot(requestedRoot)
 	if err != nil {
 		return nil, err
 	}
-	return configureCgroupOptionsAt(root, pid, options)
+	return configureCgroupOptionsAtWithDelegation(root, pid, options, requestedRoot != "")
 }
 
 func hasCgroupConfiguration(options Options) bool {
@@ -73,6 +74,10 @@ func configureCgroupAt(root string, pid int, memoryLimitBytes int64, cpus float6
 }
 
 func configureCgroupOptionsAt(root string, pid int, options Options) (func() error, error) {
+	return configureCgroupOptionsAtWithDelegation(root, pid, options, false)
+}
+
+func configureCgroupOptionsAtWithDelegation(root string, pid int, options Options, delegatedRoot bool) (func() error, error) {
 	memoryLimitBytes := options.MemoryLimitBytes
 	cpus := options.CPUs
 	if pid <= 0 {
@@ -101,7 +106,7 @@ func configureCgroupOptionsAt(root string, pid int, options Options) (func() err
 	}
 
 	controllers := requestedCgroupControllers(options)
-	if root != cgroupRoot {
+	if delegatedRoot {
 		// BOXR_CGROUP_ROOT is an empty delegated subtree. Enable the
 		// requested controllers at that boundary before creating boxr's
 		// child, so the child inherits the granted controllers.
