@@ -376,7 +376,7 @@ func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
 	if err := json.Unmarshal(options.Properties["secretMounts"], &secrets); err != nil {
 		t.Fatal(err)
 	}
-	if secrets.MaxItems != 32 || !reflect.DeepEqual(secrets.Required, []string{"name"}) {
+	if secrets.MaxItems != 32 || !reflect.DeepEqual(secrets.Items.Required, []string{"name"}) {
 		t.Fatalf("secret schema = %#v", secrets)
 	}
 	if _, ok := secrets.Items.Properties["name"]; !ok {
