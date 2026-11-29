@@ -55,22 +55,22 @@ type VolumeMount struct {
 }
 
 type Service struct {
-	Image              string            `json:"image,omitempty"`
-	Command            []string          `json:"command,omitempty"`
-	ClearImageCommand  bool              `json:"clearImageCommand,omitempty"`
-	Entrypoint         *[]string         `json:"entrypoint,omitempty"`
-	Options            container.Options `json:"options"`
-	SecretSources      []container.SecretSource `json:"-"`
-	DependsOn          []string          `json:"dependsOn,omitempty"`
-	DependsOnHealthy   []string          `json:"dependsOnHealthy,omitempty"`
-	DependsOnCompleted []string          `json:"dependsOnCompleted,omitempty"`
-	Volumes            []VolumeMount     `json:"volumes,omitempty"`
-	Profiles           []string          `json:"profiles,omitempty"`
-	EnvFiles           []string          `json:"envFiles,omitempty"`
-	StartTimeoutMS     int               `json:"startTimeoutMs,omitempty"`
-	StopTimeoutMS      int               `json:"stopTimeoutMs,omitempty"`
-	Readiness          *ReadinessProbe   `json:"readiness,omitempty"`
-	Healthcheck        *Healthcheck      `json:"healthcheck,omitempty"`
+	Image              string                               `json:"image,omitempty"`
+	Command            []string                           `json:"command,omitempty"`
+	ClearImageCommand  bool                                   `json:"clearImageCommand,omitempty"`
+	Entrypoint         *[]string                         `json:"entrypoint,omitempty"`
+	Options            container.Options         `json:"options"`
+	SecretSources      []container.SecretSource  `json:"-"`
+	DependsOn          []string                           `json:"dependsOn,omitempty"`
+	DependsOnHealthy   []string                           `json:"dependsOnHealthy,omitempty"`
+	DependsOnCompleted []string                           `json:"dependsOnCompleted,omitempty"`
+	Volumes            []VolumeMount                 `json:"volumes,omitempty"`
+	Profiles           []string                           `json:"profiles,omitempty"`
+	EnvFiles           []string                           `json:"envFiles,omitempty"`
+	StartTimeoutMS     int                                     `json:"startTimeoutMs,omitempty"`
+	StopTimeoutMS      int                                     `json:"stopTimeoutMs,omitempty"`
+	Readiness          *ReadinessProbe             `json:"readiness,omitempty"`
+	Healthcheck        *Healthcheck                   `json:"healthcheck,omitempty"`
 }
 
 // ServicePlan contains only safe-to-display metadata. It deliberately excludes
