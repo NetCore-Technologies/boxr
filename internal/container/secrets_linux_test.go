@@ -131,7 +131,7 @@ func TestWriteSecretFilesAtCreatesNonWritableReadOnlyFiles(t *testing.T) {
 		{Name: "db-password", Data: []byte("database-secret")},
 		{Name: "api-token", Data: []byte("api-secret")},
 	}
-	if err := writeSecretFilesAt(directory, payloads); err != nil {
+	if err := writeSecretFilesAt(directory, payloads, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatalf("writeSecretFilesAt(): %v", err)
 	}
 	for _, payload := range payloads {
@@ -151,7 +151,7 @@ func TestWriteSecretFilesAtCreatesNonWritableReadOnlyFiles(t *testing.T) {
 			t.Errorf("%s mode = %04o, want %04o", payload.Name, info.Mode().Perm(), secretFileMode)
 		}
 	}
-	if err := writeSecretFilesAt(directory, []secretPayload{{Name: "db-password", Data: []byte("replacement")}}); err == nil {
+	if err := writeSecretFilesAt(directory, []secretPayload{{Name: "db-password", Data: []byte("replacement")}}, os.Getuid(), os.Getgid()); err == nil {
 		t.Fatal("existing secret file was overwritten")
 	}
 	got, err := os.ReadFile(filepath.Join(directory, "db-password"))
@@ -166,11 +166,11 @@ func TestWriteSecretFilesAtRejectsSymlinkDirectoryAndInvalidNames(t *testing.T) 
 	if err := os.Symlink(directory, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSecretFilesAt(link, []secretPayload{{Name: "token", Data: []byte("x")}}); err == nil {
+	if err := writeSecretFilesAt(link, []secretPayload{{Name: "token", Data: []byte("x")}}, os.Getuid(), os.Getgid()); err == nil {
 		t.Fatal("symlink secret directory was accepted")
 	}
 	for _, name := range []string{"", ".", "..", "../escape", "nested/name", "with space", "secret\n"} {
-		if err := writeSecretFilesAt(directory, []secretPayload{{Name: name, Data: []byte("x")}}); err == nil {
+		if err := writeSecretFilesAt(directory, []secretPayload{{Name: name, Data: []byte("x")}}, os.Getuid(), os.Getgid()); err == nil {
 			t.Errorf("invalid secret name %q was accepted", name)
 		}
 	}
