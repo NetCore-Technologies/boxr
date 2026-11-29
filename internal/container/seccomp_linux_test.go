@@ -147,7 +147,6 @@ func TestSeccompCustomPolicySubprocess(t *testing.T) {
 	}
 }
 
-
 func FuzzBuildSeccompPolicyFilter(f *testing.F) {
 	f.Add(validSeccompPolicyJSON())
 	f.Add([]byte(`{"version":1,"architectures":["amd64","arm64"],"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2}]}]}`))
@@ -166,7 +165,6 @@ func FuzzBuildSeccompPolicyFilter(f *testing.F) {
 		}
 	})
 }
-
 
 func TestBuildSeccompPolicyFilterCompilesMaskedArgumentPredicate(t *testing.T) {
 	policy := &SeccompPolicy{
