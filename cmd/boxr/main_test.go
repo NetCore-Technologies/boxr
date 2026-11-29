@@ -2060,6 +2060,24 @@ func TestRunImageRejectsMissingImageAndRootFSConflict(t *testing.T) {
 	}
 }
 
+func TestRunDryRunAllowsNonRootUserWithPrivateUserNamespace(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{"run", "--dry-run", "--userns", "--user", "1000:1000", "/bin/true"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("mapped non-root user dry-run returned %d: %s", code, errOut.String())
+	}
+	var plan runPlan
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+		t.Fatalf("decode user namespace dry-run: %v (%s)", err, out.String())
+	}
+	if !plan.UserNamespace {
+		t.Fatalf("dry-run plan omitted user namespace: %+v", plan)
+	}
+	if plan.NoContainerStateMade != true {
+		t.Fatalf("user namespace dry-run created container state: %+v", plan)
+	}
+}
+
 func TestRunDryRunStillValidatesOptions(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{"run", "--dry-run", "--memory", "0", "/bin/true"}, &out, &errOut); code != 2 {
