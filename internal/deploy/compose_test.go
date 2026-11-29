@@ -1200,7 +1200,12 @@ func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
 	} {
 		t.Run(securityOption, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "compose.yaml")
-			contents := "services:\\n  api:\\n    image: alpine:3.21\\n    network_mode: none\\n    security_opt: [" + securityOption + "]\\n"
+			contents := `services:
+  api:
+    image: alpine:3.21
+    network_mode: none
+    security_opt: [` + securityOption + `]
+`
 			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -1210,9 +1215,24 @@ func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
 		})
 	}
 	for name, contents := range map[string]string{
-		"not a list":       "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: apparmor=container-default\\n",
-		"non-string entry": "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [true]\\n",
-		"duplicate key":    "services:\\n  api:\\n    image: alpine\\n    network_mode: none\\n    security_opt: [apparmor=first, apparmor=second]\\n",
+		"not a list": `services:
+  api:
+    image: alpine
+    network_mode: none
+    security_opt: apparmor=container-default
+`,
+		"non-string entry": `services:
+  api:
+    image: alpine
+    network_mode: none
+    security_opt: [true]
+`,
+		"duplicate key": `services:
+  api:
+    image: alpine
+    network_mode: none
+    security_opt: [apparmor=first, apparmor=second]
+`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "compose.yaml")
