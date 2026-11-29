@@ -166,3 +166,36 @@ func FuzzBuildSeccompPolicyFilter(f *testing.F) {
 		}
 	})
 }
+
+
+func TestBuildSeccompPolicyFilterCompilesMaskedArgumentPredicate(t *testing.T) {
+	policy := &SeccompPolicy{
+		Version:       1,
+		Architectures: []string{"amd64", "arm64"},
+		DefaultAction: "allow",
+		Syscalls: []SeccompSyscallRule{{
+			Names:  []string{"socket"},
+			Action: "errno",
+			Args:   []SeccompArgRule{{Index: 1, Op: "masked_eq", Value: 3, Mask: 15}},
+		}},
+	}
+	program, err := buildSeccompPolicyFilter(policy)
+	if err != nil {
+		t.Fatalf("build masked seccomp policy filter: %v", err)
+	}
+	var argumentLoaded, maskApplied, valueCompared bool
+	for _, instruction := range program {
+		if instruction.Code == bpfLDWABS && instruction.K == 24 {
+			argumentLoaded = true
+		}
+		if instruction.Code == bpfALUAND && instruction.K == 15 {
+			maskApplied = true
+		}
+		if instruction.Code == bpfJMPJEQ && instruction.K == 3 {
+			valueCompared = true
+		}
+	}
+	if !argumentLoaded || !maskApplied || !valueCompared {
+		t.Fatalf("masked argument filter is incomplete: loaded=%t masked=%t compared=%t program=%#v", argumentLoaded, maskApplied, valueCompared, program)
+	}
+}
