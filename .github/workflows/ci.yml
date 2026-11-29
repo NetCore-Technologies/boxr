@@ -57,12 +57,14 @@ jobs:
         if: matrix.go-version == '1.27.x'
         run: go test -race ./internal/container -run='^TestLandlockReadOnlyRootFSConfinesWritesAndPaths$' -count=1
 
-      - name: Fuzz archive and namespace parsers
+      - name: Fuzz archive, namespace and seccomp parsers
         if: matrix.go-version == '1.27.x'
         run: |
           go test ./internal/rootfs -fuzz=FuzzCleanArchiveName -fuzztime=5s
           go test ./internal/image -fuzz=FuzzCleanDockerArchivePath -fuzztime=5s
           go test ./internal/container -fuzz=FuzzParseSubIDRanges -fuzztime=5s
+          go test ./internal/container -fuzz=FuzzDecodeSeccompPolicy -fuzztime=5s
+          go test ./internal/container -fuzz=FuzzBuildSeccompPolicyFilter -fuzztime=5s
 
   cross-build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
