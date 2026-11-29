@@ -1252,7 +1252,6 @@ func TestLoadComposeRejectsUnsupportedSecurityOptions(t *testing.T) {
 	}
 }
 
-
 func TestLoadComposeMapsFileBackedSecretsWithoutPersistingHostPaths(t *testing.T) {
 	directory := t.TempDir()
 	for name, value := range map[string]string{
@@ -1414,8 +1413,8 @@ secrets:
 func TestComposeSecretDefinitionsRejectInvalidNamesAndPaths(t *testing.T) {
 	base := t.TempDir()
 	for name, definition := range map[string]composeSecret{
-		"bad name":      {File: "./secret"},
-		"empty file":    {File: ""},
+		"bad name":     {File: "./secret"},
+		"empty file":   {File: ""},
 		"whitespace":   {File: " ./secret"},
 		"embedded NUL": {File: "secret\\x00file"},
 		"external":     {File: "./secret", External: yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}},
