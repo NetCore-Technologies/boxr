@@ -229,6 +229,17 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	if _, ok := options.Properties["publishedPorts"]; !ok {
 		t.Fatal("schema does not describe publishedPorts")
 	}
+	var bindMounts struct {
+		Items struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(options.Properties["bindMounts"], &bindMounts); err != nil {
+		t.Fatalf("decode bindMounts schema: %v", err)
+	}
+	if _, ok := bindMounts.Items.Properties["idMapped"]; !ok {
+		t.Fatal("bindMounts schema does not describe idMapped")
+	}
 	for _, name := range []string{"restartPolicy", "restartMaxRetries", "restartDelayMs"} {
 		if _, ok := options.Properties[name]; !ok {
 			t.Errorf("schema does not describe %s", name)
