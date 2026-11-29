@@ -54,10 +54,10 @@ func TestDecodeSeccompPolicyRejectsMalformedDocuments(t *testing.T) {
 func TestDecodeSeccompPolicyRejectsDuplicateAndMissingFields(t *testing.T) {
 	tests := map[string]string{
 		"duplicate top-level key": `{"version":1,"version":1,"defaultAction":"allow","syscalls":[]}`,
-		"missing syscall array": `{"version":1,"defaultAction":"allow"}`,
-		"duplicate argument key": `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2,"value":3}]}]}`,
-		"missing argument value": `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq"}]}]}`,
-		"unknown argument field": `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2,"rawBPF":true}]}]}`,
+		"missing syscall array":   `{"version":1,"defaultAction":"allow"}`,
+		"duplicate argument key":  `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2,"value":3}]}]}`,
+		"missing argument value":  `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq"}]}]}`,
+		"unknown argument field":  `{"version":1,"defaultAction":"allow","syscalls":[{"names":["socket"],"action":"errno","args":[{"index":0,"op":"eq","value":2,"rawBPF":true}]}]}`,
 	}
 	for name, input := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -70,10 +70,10 @@ func TestDecodeSeccompPolicyRejectsDuplicateAndMissingFields(t *testing.T) {
 
 func TestValidateSeccompPolicyRejectsUnsafeOrAmbiguousRules(t *testing.T) {
 	tests := map[string]*SeccompPolicy{
-		"unsupported version":         {Version: 2, DefaultAction: "allow"},
-		"invalid default action":      {Version: 1, DefaultAction: "trace"},
-		"unsupported architecture":    {Version: 1, Architectures: []string{"386"}, DefaultAction: "allow"},
-		"duplicate architecture":      {Version: 1, Architectures: []string{"amd64", "amd64"}, DefaultAction: "allow"},
+		"unsupported version":      {Version: 2, DefaultAction: "allow"},
+		"invalid default action":   {Version: 1, DefaultAction: "trace"},
+		"unsupported architecture": {Version: 1, Architectures: []string{"386"}, DefaultAction: "allow"},
+		"duplicate architecture":   {Version: 1, Architectures: []string{"amd64", "amd64"}, DefaultAction: "allow"},
 		"duplicate syscall across rules": {Version: 1, DefaultAction: "allow", Syscalls: []SeccompSyscallRule{
 			{Names: []string{"socket"}, Action: "errno"},
 			{Names: []string{"socket"}, Action: "allow"},
