@@ -381,7 +381,6 @@ func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
 	}
 }
 
-
 func TestHelperProcessEnvironmentDoesNotExposeHostAdmissionPolicy(t *testing.T) {
 	environment := helperProcessEnvironment(Options{}, []string{
 		"PATH=/usr/bin",
