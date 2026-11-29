@@ -25,13 +25,7 @@ func mountIDMappedBind(source, target string, readOnly bool) error {
 	}
 	defer unix.Close(mountFD)
 
-	attributes := &unix.MountAttr{
-		Attr_set:   uint64(unix.MOUNT_ATTR_IDMAP),
-		Userns_fd:  uint64(userNamespace.Fd()),
-	}
-	if readOnly {
-		attributes.Attr_set |= uint64(unix.MOUNT_ATTR_RDONLY)
-	}
+	attributes := idMappedMountAttributes(userNamespace.Fd(), readOnly)
 	if err := unix.MountSetattr(mountFD, "", unix.AT_EMPTY_PATH, attributes); err != nil {
 		return idMappedMountError("apply ownership mapping", err)
 	}
@@ -39,6 +33,17 @@ func mountIDMappedBind(source, target string, readOnly bool) error {
 		return idMappedMountError("attach idmapped mount", err)
 	}
 	return nil
+}
+
+func idMappedMountAttributes(userNamespaceFD uintptr, readOnly bool) *unix.MountAttr {
+	attributes := &unix.MountAttr{
+		Attr_set:  uint64(unix.MOUNT_ATTR_IDMAP),
+		Userns_fd: uint64(userNamespaceFD),
+	}
+	if readOnly {
+		attributes.Attr_set |= uint64(unix.MOUNT_ATTR_RDONLY)
+	}
+	return attributes
 }
 
 func idMappedMountError(operation string, err error) error {
