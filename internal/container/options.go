@@ -491,16 +491,11 @@ func ValidateUserSpec(spec string) error {
 	return validateUserSpec(spec)
 }
 
-// ValidateUserSpecForNamespace validates a user specification against the
-// current user-namespace mapping, which maps only container UID/GID zero.
+// ValidateUserSpecForNamespace validates the syntax of a container user.
+// Whether the identity is mapped is checked inside the active namespace,
+// after Boxr has installed the account's subordinate UID/GID extents.
 func ValidateUserSpecForNamespace(spec string, userNamespace bool) error {
-	if err := validateUserSpec(spec); err != nil {
-		return err
-	}
-	if userNamespace && !userSpecIsRoot(spec) {
-		return fmt.Errorf("non-root container users are not supported with the current single-ID user namespace mapping")
-	}
-	return nil
+	return validateUserSpec(spec)
 }
 
 func validateUserSpec(spec string) error {
