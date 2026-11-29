@@ -3,6 +3,7 @@
 package container
 
 import (
+	"encoding/json"
 	"bytes"
 	"errors"
 	"os"
@@ -262,3 +263,121 @@ func TestRunAsInitWithEnvPassesExplicitWorkloadEnvironment(t *testing.T) {
 		t.Fatalf("runAsInitWithEnv() did not pass the explicit workload environment: %v", err)
 	}
 }
+
+func TestRuntimeOptionsPipeDescriptorHelper(t *testing.T) {
+	if os.Getenv("BOXR_OPTIONS_PIPE_TEST_HELPER") != "1" {
+		return
+	}
+	optionsFile := os.NewFile(4, "boxr-options-test")
+	if optionsFile == nil {
+		t.Fatal("runtime options descriptor 4 is unavailable")
+	}
+	encoded, readErr := readRuntimeOptions(optionsFile)
+	closeErr := optionsFile.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		t.Fatalf("read runtime options descriptor: %v", err)
+	}
+	var options struct {
+		Name string   `json:"name"`
+		Env  []string `json:"env"`
+	}
+	if err := json.Unmarshal(encoded, &options); err != nil {
+		t.Fatalf("decode runtime options descriptor: %v", err)
+	}
+	if options.Name != "pipe-test" || !strings.Contains(strings.Join(options.Env, "\\n"), "PIPE_ONLY_VALUE=private") {
+		t.Fatalf("runtime options payload did not arrive through fd 4")
+	}
+	for _, argument := range os.Args {
+		if strings.Contains(argument, "PIPE_ONLY_VALUE=private") {
+			t.Fatal("runtime options value appeared in helper argv")
+		}
+	}
+	_, _ = os.Stdout.WriteString("options-fd4-ok")
+}
+
+func TestRuntimeOptionsAreDeliveredThroughInheritedDescriptorFour(t *testing.T) {
+	barrier, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer barrier.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+
+	command := exec.Command(os.Args[0], "-test.run=^TestRuntimeOptionsPipeDescriptorHelper$")
+	command.ExtraFiles = []*os.File{barrier, reader}
+	command.Env = append(os.Environ(), "BOXR_OPTIONS_PIPE_TEST_HELPER=1")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Start(); err != nil {
+		t.Fatalf("start options-pipe helper: %v", err)
+	}
+	_ = reader.Close()
+	payload := []byte(`{"name":"pipe-test","env":["PIPE_ONLY_VALUE=private"]}`)
+	written, writeErr := writer.Write(payload)
+	closeErr := writer.Close()
+	if writeErr != nil || closeErr != nil || written != len(payload) {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		t.Fatalf("write options pipe: written=%d/%d write=%v close=%v", written, len(payload), writeErr, closeErr)
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatalf("options-pipe helper failed: %v (output %q)", err, output.String())
+	}
+	if output.String() != "options-fd4-ok" {
+		t.Fatalf("options-pipe helper output = %q", output.String())
+	}
+}
+
+func TestInheritedSecretDescriptorHelper(t *testing.T) {
+	if os.Getenv("BOXR_SECRET_DESCRIPTOR_TEST_HELPER") != "1" {
+		return
+	}
+	payloads, err := readInheritedSecrets([]SecretMount{{Name: "descriptor-test"}})
+	if err != nil {
+		t.Fatalf("read inherited secret descriptor: %v", err)
+	}
+	defer wipeSecretPayloads(payloads)
+	if len(payloads) != 1 || payloads[0].Name != "descriptor-test" ||
+		string(payloads[0].Data) != "descriptor-secret-value" {
+		t.Fatal("inherited secret descriptor payload did not match")
+	}
+	_, _ = os.Stdout.WriteString("secret-fd5-ok")
+}
+
+func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
+	secret, err := createSealedSecretMemfd("descriptor-test", []byte("descriptor-secret-value"))
+	if err != nil {
+		t.Fatalf("create sealed secret: %v", err)
+	}
+	defer secret.Close()
+	descriptorThree, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer descriptorThree.Close()
+	descriptorFour, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer descriptorFour.Close()
+
+	command := exec.Command(os.Args[0], "-test.run=^TestInheritedSecretDescriptorHelper$")
+	command.ExtraFiles = []*os.File{descriptorThree, descriptorFour, secret}
+	command.Env = append(os.Environ(), "BOXR_SECRET_DESCRIPTOR_TEST_HELPER=1")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Run(); err != nil {
+		t.Fatalf("secret descriptor helper failed: %v (output %q)", err, output.String())
+	}
+	if output.String() != "secret-fd5-ok" {
+		t.Fatalf("secret descriptor helper output = %q", output.String())
+	}
+}
+
