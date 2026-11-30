@@ -78,6 +78,8 @@ func TestOptionsValidateRootFSRequirements(t *testing.T) {
 		{name: "rootfs relative", options: Options{RootFS: "./rootfs"}},
 		{name: "host root rejected", options: Options{RootFS: "/"}},
 		{name: "read only requires rootfs", options: Options{ReadOnlyRootFS: true}},
+		{name: "Landlock requires read-only rootfs", options: Options{RootFS: "/tmp/rootfs", Landlock: true}},
+		{name: "Landlock requires rootfs", options: Options{ReadOnlyRootFS: true, Landlock: true}},
 		{name: "proc requires rootfs", options: Options{MountProc: true}},
 		{name: "absolute workdir required in rootfs", options: Options{RootFS: "/tmp/rootfs", Workdir: "tmp"}},
 		{name: "valid rootfs", options: Options{RootFS: "/tmp/rootfs", Workdir: "/tmp", MountProc: true}, valid: true},
@@ -99,10 +101,23 @@ func TestOptionsValidateResourceWeightsAndMountTargets(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid options rejected: %v", err)
 	}
+	validIDMapped := Options{
+		RootFS:        "/tmp/rootfs",
+		UserNamespace: true,
+		BindMounts:    []BindMount{{Source: "/srv/data", Target: "/data", IDMapped: true}},
+	}
+	if err := validIDMapped.Validate(); err != nil {
+		t.Fatalf("valid idmapped bind mount rejected: %v", err)
+	}
+	validLandlock := Options{RootFS: "/tmp/rootfs", ReadOnlyRootFS: true, Landlock: true}
+	if err := validLandlock.Validate(); err != nil {
+		t.Fatalf("valid Landlock policy rejected: %v", err)
+	}
 	invalid := []Options{
 		{CPUWeight: 10001}, {CPUWeight: -1}, {IOWeight: 10001}, {PidsLimit: -1},
 		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "relative", Target: "/data"}}},
 		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "/data", Target: "/../etc"}}},
+		{RootFS: "/tmp/rootfs", BindMounts: []BindMount{{Source: "/srv/data", Target: "/data", IDMapped: true}}},
 		{RootFS: "/tmp/rootfs", TmpfsMounts: []TmpfsMount{{Target: "relative"}}},
 		{DropCapabilities: []string{"DOES_NOT_EXIST"}},
 	}
@@ -233,13 +248,14 @@ func TestApplySecurityProfiles(t *testing.T) {
 		wantNNP      bool
 		wantSeccomp  string
 		wantReadOnly bool
+		wantLandlock bool
 		wantCaps     []string
 	}{
 		{name: "default", options: Options{SecurityProfile: "default", NetworkMode: "host"}, wantNetwork: "host"},
 		{name: "baseline", options: Options{SecurityProfile: "baseline", DropCapabilities: []string{"NET_RAW", "CHOWN"}}, wantNetwork: "", wantNNP: true, wantSeccomp: "baseline", wantCaps: []string{"NET_RAW", "CHOWN"}},
 		{name: "restricted", options: Options{SecurityProfile: "restricted", NetworkMode: "host", DropCapabilities: []string{"CHOWN"}}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantCaps: []string{"CHOWN", "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE", "NET_ADMIN", "NET_RAW", "SYS_BOOT", "SYSLOG", "MKNOD", "DAC_OVERRIDE", "DAC_READ_SEARCH"}},
 		{name: "untrusted requires rootfs", options: Options{SecurityProfile: "untrusted"}, wantErr: "requires --rootfs"},
-		{name: "untrusted", options: Options{SecurityProfile: "untrusted", RootFS: "/tmp/rootfs", NetworkMode: "host"}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantReadOnly: true, wantCaps: []string{"ALL"}},
+		{name: "untrusted", options: Options{SecurityProfile: "untrusted", RootFS: "/tmp/rootfs", NetworkMode: "host"}, wantNetwork: "none", wantUserNS: true, wantNNP: true, wantSeccomp: "baseline", wantReadOnly: true, wantLandlock: true, wantCaps: []string{"ALL"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -254,7 +270,7 @@ func TestApplySecurityProfiles(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ApplySecurityProfile(): %v", err)
 			}
-			if got.NetworkMode != test.wantNetwork || got.UserNamespace != test.wantUserNS || got.NoNewPrivileges != test.wantNNP || got.SeccompProfile != test.wantSeccomp || got.ReadOnlyRootFS != test.wantReadOnly {
+			if got.NetworkMode != test.wantNetwork || got.UserNamespace != test.wantUserNS || got.NoNewPrivileges != test.wantNNP || got.SeccompProfile != test.wantSeccomp || got.ReadOnlyRootFS != test.wantReadOnly || got.Landlock != test.wantLandlock {
 				t.Fatalf("unexpected profile options: %#v", got)
 			}
 			if !reflect.DeepEqual(got.DropCapabilities, test.wantCaps) {
@@ -529,6 +545,76 @@ func TestNormalizeHealthcheckRejectsInvalidAndUnboundedConfig(t *testing.T) {
 	} {
 		if _, err := NormalizeHealthcheck(config); err == nil {
 			t.Errorf("NormalizeHealthcheck(%+v) unexpectedly succeeded", config)
+		}
+	}
+}
+
+func TestOptionsValidateLSMExecutionLabels(t *testing.T) {
+	valid := Options{
+		AppArmorProfile: "container-default",
+		SELinuxLabel:    "system_u:system_r:container_t:s0:c123,c456",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid LSM execution labels rejected: %v", err)
+	}
+	for _, options := range []Options{
+		{AppArmorProfile: "profile name"},
+		{AppArmorProfile: "../escape"},
+		{SELinuxLabel: "container_t"},
+		{SELinuxLabel: "system_u:system_r::s0"},
+		{SELinuxLabel: "system_u:system_r:container_t:s0\n"},
+	} {
+		if err := options.Validate(); err == nil {
+			t.Errorf("invalid LSM execution configuration %#v unexpectedly passed validation", options)
+		}
+	}
+}
+
+func TestOptionsValidateDescriptorBackedSecrets(t *testing.T) {
+	valid := Options{
+		RootFS:       "/tmp/rootfs",
+		SecretMounts: []SecretMount{{Name: "db-password"}, {Name: "api.token_1"}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid secret mounts rejected: %v", err)
+	}
+	invalid := []Options{
+		{SecretMounts: []SecretMount{{Name: "token"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "../escape"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "nested/name"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: []SecretMount{{Name: "same"}, {Name: "same"}}},
+		{RootFS: "/tmp/rootfs", SecretMounts: make([]SecretMount, MaxSecretMounts+1)},
+		{
+			RootFS:       "/tmp/rootfs",
+			SecretMounts: []SecretMount{{Name: "token"}},
+			BindMounts:   []BindMount{{Source: "/tmp/source", Target: "/run"}},
+		},
+		{
+			RootFS:       "/tmp/rootfs",
+			SecretMounts: []SecretMount{{Name: "token"}},
+			TmpfsMounts:  []TmpfsMount{{Target: "/run/secrets/override"}},
+		},
+	}
+	for index, options := range invalid {
+		if err := options.Validate(); err == nil {
+			t.Errorf("invalid secret configuration %d unexpectedly passed: %#v", index, options)
+		}
+	}
+}
+
+func TestOptionsValidateAdmissionPolicyPath(t *testing.T) {
+	valid := Options{AdmissionPolicyPath: "/etc/boxr/admission.json"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("clean absolute admission policy path rejected: %v", err)
+	}
+	for _, path := range []string{
+		"relative.json",
+		"/etc/boxr/../policy.json",
+		"/etc/boxr/policy.json ",
+		"/etc/boxr/policy\x00.json",
+	} {
+		if err := (Options{AdmissionPolicyPath: path}).Validate(); err == nil {
+			t.Errorf("unsafe admission policy path %q was accepted", path)
 		}
 	}
 }

@@ -459,9 +459,39 @@ func TestParseBindMount(t *testing.T) {
 	if err != nil || mount.ReadOnly {
 		t.Fatalf("rw default mount = %#v, %v", mount, err)
 	}
-	for _, input := range []string{"", "relative:/data", "/src:relative", "/src:/dst:bad", "/src:/dst:ro:extra"} {
+	for _, input := range []struct {
+		value    string
+		readOnly bool
+		idMapped bool
+	}{
+		{value: "/srv/data:/data:idmap", idMapped: true},
+		{value: "/srv/data:/data:ro:idmap", readOnly: true, idMapped: true},
+		{value: "/srv/data:/data:idmap:ro", readOnly: true, idMapped: true},
+		{value: "/srv/data:/data:rw:idmap", idMapped: true},
+	} {
+		got, parseErr := parseBindMount(input.value)
+		if parseErr != nil || got.ReadOnly != input.readOnly || got.IDMapped != input.idMapped {
+			t.Errorf("parseBindMount(%q) = %+v, %v", input.value, got, parseErr)
+		}
+	}
+	for _, input := range []string{"", "relative:/data", "/src:relative", "/src:/dst:bad", "/src:/dst:ro:rw", "/src:/dst:idmap:idmap", "/src:/dst:ro:extra"} {
 		if _, err := parseBindMount(input); err == nil {
 			t.Errorf("parseBindMount(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
+func TestParseVolumeMountSupportsIDMappedMounts(t *testing.T) {
+	name, mount, err := parseVolumeMount("cache:/var/cache:ro:idmap")
+	if err != nil {
+		t.Fatalf("parseVolumeMount(): %v", err)
+	}
+	if name != "cache" || mount.Target != "/var/cache" || !mount.ReadOnly || !mount.IDMapped {
+		t.Fatalf("parsed volume mount = %q %+v", name, mount)
+	}
+	for _, value := range []string{"cache:/cache:ro:rw", "cache:/cache:idmap:idmap", "cache:/cache:invalid"} {
+		if _, _, err := parseVolumeMount(value); err == nil {
+			t.Errorf("parseVolumeMount(%q) unexpectedly succeeded", value)
 		}
 	}
 }
@@ -1246,6 +1276,66 @@ func TestInfoJSON(t *testing.T) {
 		if !strings.Contains(out.String(), field) {
 			t.Errorf("info JSON missing %s: %q", field, out.String())
 		}
+	}
+}
+
+func TestRunDryRunValidatesAndRedactsDescriptorBackedSecrets(t *testing.T) {
+	rootfs := t.TempDir()
+	secretPath := filepath.Join(t.TempDir(), "database-password")
+	const secretValue = "never-print-this-secret-value"
+	if err := os.WriteFile(secretPath, []byte(secretValue), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	args := []string{
+		"run", "--dry-run",
+		"--rootfs", rootfs,
+		"--secret", "db-password=" + secretPath,
+		"--", "/bin/true",
+	}
+	if code := run(args, &output, &stderr); code != 0 {
+		t.Fatalf("secret dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		SecretCount int      `json:"secretCount"`
+		SecretNames []string `json:"secretNames"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode secret dry-run plan: %v (%s)", err, output.String())
+	}
+	if plan.SecretCount != 1 || !reflect.DeepEqual(plan.SecretNames, []string{"db-password"}) {
+		t.Fatalf("secret plan metadata = %#v", plan)
+	}
+	for _, sensitive := range []string{secretValue, secretPath} {
+		if strings.Contains(output.String(), sensitive) {
+			t.Errorf("dry-run output exposed secret data or its host source path: %q", sensitive)
+		}
+	}
+
+	loosePath := filepath.Join(t.TempDir(), "loose-secret")
+	if err := os.WriteFile(loosePath, []byte("private"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	args[5] = "db-password=" + loosePath
+	if code := run(args, &output, &stderr); code == 0 {
+		t.Fatalf("dry-run accepted a secret source readable by group/other: %s", output.String())
+	}
+	if strings.Contains(stderr.String(), "private") || strings.Contains(output.String(), "private") {
+		t.Fatal("secret value appeared in validation output")
+	}
+}
+
+func TestRunRejectsSecretCreationForStoppedContainer(t *testing.T) {
+	var output, stderr bytes.Buffer
+	code := run([]string{"create", "--secret", "db-password=/tmp/secret", "--", "/bin/true"}, &output, &stderr)
+	if code == 0 {
+		t.Fatalf("create accepted descriptor-backed secret: %s", output.String())
+	}
+	if !strings.Contains(stderr.String(), "descriptor-backed secrets are supplied at run time") {
+		t.Fatalf("create secret rejection = %q", stderr.String())
 	}
 }
 
@@ -2060,6 +2150,24 @@ func TestRunImageRejectsMissingImageAndRootFSConflict(t *testing.T) {
 	}
 }
 
+func TestRunDryRunAllowsNonRootUserWithPrivateUserNamespace(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{"run", "--dry-run", "--userns", "--user", "1000:1000", "/bin/true"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("mapped non-root user dry-run returned %d: %s", code, errOut.String())
+	}
+	var plan runPlan
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+		t.Fatalf("decode user namespace dry-run: %v (%s)", err, out.String())
+	}
+	if !plan.UserNamespace {
+		t.Fatalf("dry-run plan omitted user namespace: %+v", plan)
+	}
+	if plan.NoContainerStateMade != true {
+		t.Fatalf("user namespace dry-run created container state: %+v", plan)
+	}
+}
+
 func TestRunDryRunStillValidatesOptions(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{"run", "--dry-run", "--memory", "0", "/bin/true"}, &out, &errOut); code != 2 {
@@ -2454,6 +2562,7 @@ func TestRunUntrustedSecurityProfileRequiresRootFSAndLocksItDown(t *testing.T) {
 		NetworkMode         string `json:"networkMode"`
 		RootFSConfigured    bool   `json:"rootfsConfigured"`
 		UserNamespace       bool   `json:"userNamespace"`
+		Landlock            bool   `json:"landlock"`
 		NoNewPrivileges     bool   `json:"noNewPrivileges"`
 		SeccompProfile      string `json:"seccompProfile"`
 		DropCapabilityCount int    `json:"dropCapabilityCount"`
@@ -2461,7 +2570,7 @@ func TestRunUntrustedSecurityProfileRequiresRootFSAndLocksItDown(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.SecurityProfile != "untrusted" || plan.NetworkMode != "none" || !plan.RootFSConfigured || !plan.UserNamespace || !plan.NoNewPrivileges || plan.SeccompProfile != "baseline" || plan.DropCapabilityCount != 1 {
+	if plan.SecurityProfile != "untrusted" || plan.NetworkMode != "none" || !plan.RootFSConfigured || !plan.UserNamespace || !plan.Landlock || !plan.NoNewPrivileges || plan.SeccompProfile != "baseline" || plan.DropCapabilityCount != 1 {
 		t.Fatalf("untrusted profile was not enforced: %#v", plan)
 	}
 }
@@ -3461,6 +3570,7 @@ func TestDeferImageServiceBindMountsUsesRunFlagsAfterImageUnpack(t *testing.T) {
 		BindMounts: []container.BindMount{
 			{Source: "/srv/boxr/data", Target: "/var/lib/app", ReadOnly: true},
 			{Source: "/srv/boxr/config", Target: "/etc/app"},
+			{Source: "/srv/boxr/shared", Target: "/var/lib/shared", ReadOnly: true, IDMapped: true},
 		},
 	}
 	args, err := deferImageServiceBindMounts("example:latest", &options)
@@ -3470,6 +3580,7 @@ func TestDeferImageServiceBindMountsUsesRunFlagsAfterImageUnpack(t *testing.T) {
 	want := []string{
 		"--mount", "/srv/boxr/data:/var/lib/app:ro",
 		"--mount", "/srv/boxr/config:/etc/app:rw",
+		"--mount", "/srv/boxr/shared:/var/lib/shared:ro:idmap",
 	}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("deferred mount args = %#v, want %#v", args, want)
@@ -4416,5 +4527,344 @@ func TestDeploymentOSStopSignalMapping(t *testing.T) {
 		if _, err := deploymentOSStopSignal(input); err == nil {
 			t.Errorf("deploymentOSStopSignal(%q) unexpectedly succeeded", input)
 		}
+	}
+}
+
+func TestCreateFlagTakesValueRecognizesUser(t *testing.T) {
+	if !createFlagTakesValue("--user") {
+		t.Fatal("--user must consume its following USER[:GROUP] argument while locating the image")
+	}
+	args := normalizeCreateArguments([]string{"--user", "1000:1000", "alpine:latest", "echo", "hello"})
+	want := []string{"--user", "1000:1000", "--image", "alpine:latest", "--", "echo", "hello"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("normalizeCreateArguments() = %#v, want %#v", args, want)
+	}
+}
+
+func TestBuildRunPlanCountsIDMappedBindMounts(t *testing.T) {
+	plan := buildRunPlan([]string{"/bin/true"}, container.Options{
+		UserNamespace: true,
+		RootFS:        "/srv/rootfs",
+		BindMounts: []container.BindMount{
+			{Source: "/srv/data", Target: "/data", IDMapped: true},
+			{Source: "/srv/config", Target: "/etc/config"},
+			{Source: "/srv/cache", Target: "/cache", IDMapped: true, ReadOnly: true},
+		},
+	})
+	if plan.BindMountCount != 3 || plan.IDMappedBindMountCount != 2 {
+		t.Fatalf("run plan mount counts = total %d, idmapped %d; want 3 and 2", plan.BindMountCount, plan.IDMappedBindMountCount)
+	}
+}
+
+func TestLoadSeccompPolicyFileIsBoundedAndRejectsSymlinks(t *testing.T) {
+	directory := t.TempDir()
+	policyPath := filepath.Join(directory, "policy.json")
+	policyJSON := []byte(`{
+		"version": 1,
+		"architectures": ["amd64", "arm64"],
+		"defaultAction": "allow",
+		"syscalls": [
+			{"names": ["socket"], "action": "errno", "args": [{"index": 0, "op": "eq", "value": 2}]}
+		]
+	}`)
+	if err := os.WriteFile(policyPath, policyJSON, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := loadSeccompPolicyFile(policyPath)
+	if err != nil {
+		t.Fatalf("loadSeccompPolicyFile(): %v", err)
+	}
+	if policy.Version != 1 || policy.Syscalls[0].Names[0] != "socket" {
+		t.Fatalf("loaded seccomp policy = %#v", policy)
+	}
+	var planOutput, planError bytes.Buffer
+	if code := run([]string{"run", "--dry-run", "--seccomp-policy-file", policyPath, "--", "/bin/true"}, &planOutput, &planError); code != 0 {
+		t.Fatalf("custom seccomp dry-run returned %d: %s", code, planError.String())
+	}
+	var plan struct {
+		SeccompProfile string `json:"seccompProfile"`
+	}
+	if err := json.Unmarshal(planOutput.Bytes(), &plan); err != nil {
+		t.Fatalf("decode custom seccomp dry-run plan: %v (%s)", err, planOutput.String())
+	}
+	if plan.SeccompProfile != "custom" {
+		t.Fatalf("dry-run seccomp profile = %q, want custom", plan.SeccompProfile)
+	}
+	if _, err := loadSeccompPolicyFile(directory); err == nil {
+		t.Fatal("directory was accepted as a policy file")
+	}
+	if _, err := loadSeccompPolicyFile("\x00"); err == nil {
+		t.Fatal("NUL-containing path was accepted")
+	}
+	linkPath := filepath.Join(directory, "policy-link.json")
+	if err := os.Symlink(policyPath, linkPath); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := loadSeccompPolicyFile(linkPath); err == nil {
+		t.Fatal("symlinked policy file was accepted")
+	}
+	oversizedPath := filepath.Join(directory, "oversized.json")
+	if err := os.WriteFile(oversizedPath, make([]byte, container.MaxSeccompPolicyBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSeccompPolicyFile(oversizedPath); err == nil {
+		t.Fatal("oversized policy file was accepted")
+	}
+}
+
+func TestRunDryRunIncludesExplicitLSMTransitions(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LSM execution labels are Linux-specific")
+	}
+	var output, stderr bytes.Buffer
+	args := []string{
+		"run", "--dry-run",
+		"--apparmor-profile", "container-default",
+		"--selinux-label", "system_u:system_r:container_t:s0:c123,c456",
+		"--", "/bin/true",
+	}
+	if code := run(args, &output, &stderr); code != 0 {
+		t.Fatalf("LSM dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		AppArmorProfile string `json:"appArmorProfile"`
+		SELinuxLabel    string `json:"selinuxLabel"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode LSM dry-run plan: %v (%s)", err, output.String())
+	}
+	if plan.AppArmorProfile != "container-default" {
+		t.Errorf("dry-run AppArmor profile = %q", plan.AppArmorProfile)
+	}
+	if plan.SELinuxLabel != "system_u:system_r:container_t:s0:c123,c456" {
+		t.Errorf("dry-run SELinux label = %q", plan.SELinuxLabel)
+	}
+}
+
+func TestDeploymentSecretArgsRequireCleanAbsoluteSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database password")
+	args, err := deploymentSecretArgs([]container.SecretSource{{Name: "db-password", Path: path}})
+	if err != nil {
+		t.Fatalf("deploymentSecretArgs(): %v", err)
+	}
+	want := []string{"--secret", "db-password=" + path}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("secret args = %#v, want %#v", args, want)
+	}
+	for _, source := range []container.SecretSource{
+		{Name: "../escape", Path: path},
+		{Name: "db-password", Path: "relative"},
+		{Name: "db-password", Path: "/tmp/../outside"},
+		{Name: "db-password", Path: "/tmp/" + string([]byte{'x', 0, 'y'})},
+	} {
+		if _, err := deploymentSecretArgs([]container.SecretSource{source}); err == nil {
+			t.Errorf("invalid deployment secret source %#v was accepted", source)
+		}
+	}
+}
+
+func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db-password")
+	if err := os.WriteFile(path, []byte("private-db-value"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := deploy.File{Services: map[string]deploy.Service{
+		"api": {
+			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+			SecretSources: []container.SecretSource{{Name: "db-password", Path: path}},
+		},
+	}}
+	plan := deploy.Plan{ExecutionOrder: []string{"api"}}
+	if err := validateDeploymentSecretSources(file, plan); err != nil {
+		t.Fatalf("valid deployment secret source rejected: %v", err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateDeploymentSecretSources(file, plan); err == nil ||
+		!strings.Contains(err.Error(), "permissions") {
+		t.Fatalf("group/other-readable secret source error = %v", err)
+	}
+}
+
+func TestDeployUpDryRunValidatesAndRedactsComposeSecretSources(t *testing.T) {
+	directory := t.TempDir()
+	secretPath := filepath.Join(directory, "database-password")
+	const secretValue = "must-never-appear-in-the-deploy-plan"
+	if err := os.WriteFile(secretPath, []byte(secretValue), 0600); err != nil {
+		t.Fatal(err)
+	}
+	composePath := filepath.Join(directory, "compose.yaml")
+	compose := `name: secret-dry-run
+services:
+  api:
+    image: alpine:3.21
+    network_mode: none
+    secrets:
+      - database-password
+secrets:
+  database-password:
+    file: ./database-password
+`
+	if err := os.WriteFile(composePath, []byte(compose), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	code := run([]string{"deploy", "up", "--dry-run", composePath}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("deploy up --dry-run returned %d: %s", code, stderr.String())
+	}
+	for _, sensitive := range []string{secretPath, secretValue} {
+		if strings.Contains(output.String(), sensitive) || strings.Contains(stderr.String(), sensitive) {
+			t.Errorf("deployment dry-run exposed %q; stdout=%s stderr=%s", sensitive, output.String(), stderr.String())
+		}
+	}
+	if !strings.Contains(output.String(), "secret-dry-run") {
+		t.Fatalf("deployment plan omitted project name: %s", output.String())
+	}
+
+	if err := os.Chmod(secretPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	code = run([]string{"deploy", "up", "--dry-run", composePath}, &output, &stderr)
+	if code == 0 {
+		t.Fatal("deployment dry-run accepted a group/other-readable secret source")
+	}
+	if strings.Contains(stderr.String(), secretPath) || strings.Contains(stderr.String(), secretValue) {
+		t.Fatalf("secret validation error exposed source path or value: %s", stderr.String())
+	}
+}
+
+func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
+	file := deploy.File{Services: map[string]deploy.Service{
+		"api": {
+			Image:         "alpine:3.21",
+			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+			SecretSources: []container.SecretSource{{Name: "other-secret", Path: "/tmp/private"}},
+		},
+	}}
+	if _, err := deploy.BuildPlan(file); err == nil ||
+		!strings.Contains(err.Error(), "does not match configured name") {
+		t.Fatalf("mismatched secret source names were accepted: %v", err)
+	}
+}
+
+func TestRunAdmissionPolicyDeniesBeforeStateCreationAndRedactsDryRun(t *testing.T) {
+	directory := t.TempDir()
+	policyPath := filepath.Join(directory, "admission.json")
+	allowed := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-root-workloads", "action": "allow", "users": ["0"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(allowed), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output, stderr bytes.Buffer
+	code := run([]string{
+		"run", "--dry-run", "--admission-policy", policyPath, "--", "/bin/true",
+	}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("allowed admission dry-run returned %d: %s", code, stderr.String())
+	}
+	var plan struct {
+		Admission container.AdmissionDecision `json:"admission"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode admission dry-run: %v (%s)", err, output.String())
+	}
+	if !plan.Admission.Allowed || plan.Admission.MatchedRule != "allow-root-workloads" ||
+		plan.Admission.PolicyVersion != 1 || !strings.HasPrefix(plan.Admission.PolicyDigest, "sha256:") {
+		t.Fatalf("admission dry-run decision = %#v", plan.Admission)
+	}
+	if strings.Contains(output.String(), policyPath) {
+		t.Fatalf("dry-run exposed host admission policy path: %s", output.String())
+	}
+
+	denied := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-only-service-user", "action": "allow", "users": ["1000:1000"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(denied), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"run", "--admission-policy", policyPath, "--", "/bin/true",
+	}, &output, &stderr)
+	if code == 0 || !strings.Contains(stderr.String(), "admission denied") {
+		t.Fatalf("default-deny policy returned %d, stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), policyPath) {
+		t.Fatalf("admission denial exposed policy path: %s", stderr.String())
+	}
+}
+
+func TestRunUsesHostAdmissionPolicyEnvironment(t *testing.T) {
+	policyPath := filepath.Join(t.TempDir(), "host-admission.json")
+	policy := `{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-root", "action": "allow", "users": ["0"]}
+  ]
+}`
+	if err := os.WriteFile(policyPath, []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOXR_ADMISSION_POLICY", policyPath)
+
+	var output, stderr bytes.Buffer
+	code := run([]string{"run", "--dry-run", "--", "/bin/true"}, &output, &stderr)
+	if code != 0 {
+		t.Fatalf("host admission policy dry-run returned %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(output.String(), "allow-root") || strings.Contains(output.String(), policyPath) {
+		t.Fatalf("host policy result was missing or host path leaked: %s", output.String())
+	}
+}
+
+func TestAdmissionValidateCommandReportsPolicyDigest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "admission.json")
+	data := []byte(`{
+  "version": 1,
+  "defaultAction": "deny",
+  "rules": [
+    {"name": "allow-web", "action": "allow", "users": ["1000:1000"]}
+  ]
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output, stderr bytes.Buffer
+	if code := run([]string{"admission", "validate", path}, &output, &stderr); code != 0 {
+		t.Fatalf("admission validate returned %d: %s", code, stderr.String())
+	}
+	var result struct {
+		Valid         bool   `json:"valid"`
+		Version       int    `json:"version"`
+		DefaultAction string `json:"defaultAction"`
+		Rules         int    `json:"rules"`
+		Digest        string `json:"digest"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatalf("decode admission validation result: %v", err)
+	}
+	if !result.Valid || result.Version != 1 || result.DefaultAction != "deny" ||
+		result.Rules != 1 || !strings.HasPrefix(result.Digest, "sha256:") {
+		t.Fatalf("admission validation result = %#v", result)
+	}
+	if strings.Contains(output.String(), path) {
+		t.Fatalf("admission validate exposed host policy path: %s", output.String())
 	}
 }

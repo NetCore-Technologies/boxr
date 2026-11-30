@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -136,6 +137,69 @@ func newCgroupFixture(t *testing.T) string {
 	return root
 }
 
+func newDelegatedCgroupFixture(t *testing.T, rootControllers, rootProcesses string) string {
+	t.Helper()
+	root := t.TempDir()
+	parent := filepath.Join(root, "boxr")
+	if err := os.Mkdir(parent, 0755); err != nil {
+		t.Fatalf("create delegated cgroup parent: %v", err)
+	}
+	for path, contents := range map[string]string{
+		filepath.Join(root, "cgroup.controllers"):       rootControllers,
+		filepath.Join(root, "cgroup.subtree_control"):   "",
+		filepath.Join(root, "cgroup.procs"):             rootProcesses,
+		filepath.Join(parent, "cgroup.controllers"):     rootControllers,
+		filepath.Join(parent, "cgroup.subtree_control"): "",
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
+			t.Fatalf("write delegated cgroup fixture %s: %v", path, err)
+		}
+	}
+	return root
+}
+
+func TestConfigureCgroupOptionsAtEnablesDelegatedControllersAtBothLevels(t *testing.T) {
+	root := newDelegatedCgroupFixture(t, "cpu memory", "")
+	cleanup, err := configureCgroupOptionsAtWithDelegation(root, 88, Options{MemoryLimitBytes: 128 << 20}, true)
+	if err != nil {
+		t.Fatalf("configure delegated cgroup: %v", err)
+	}
+	defer cleanup()
+
+	for file, want := range map[string]string{
+		filepath.Join(root, "cgroup.subtree_control"):         "+memory",
+		filepath.Join(root, "boxr", "cgroup.subtree_control"): "+memory",
+	} {
+		got, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", file, got, want)
+		}
+	}
+}
+
+func TestConfigureCgroupOptionsAtRejectsBusyOrUndelegatedRoot(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		controllers string
+		processes   string
+		wantError   string
+	}{
+		{name: "delegated root contains processes", controllers: "cpu memory", processes: "123\n", wantError: "must be empty"},
+		{name: "requested controller is not delegated", controllers: "cpu", processes: "", wantError: "not delegated"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := newDelegatedCgroupFixture(t, test.controllers, test.processes)
+			_, err := configureCgroupOptionsAtWithDelegation(root, 88, Options{MemoryLimitBytes: 128 << 20}, true)
+			if err == nil || !strings.Contains(err.Error(), test.wantError) {
+				t.Fatalf("configure delegated cgroup error = %v, want %q", err, test.wantError)
+			}
+		})
+	}
+}
+
 func TestConfigureCgroupAtEnablesOnlyRequestedControllers(t *testing.T) {
 	root := newCgroupFixture(t)
 	cleanup, err := configureCgroupAt(root, 88, 0, 0.5)
@@ -149,6 +213,39 @@ func TestConfigureCgroupAtEnablesOnlyRequestedControllers(t *testing.T) {
 	}
 	if string(got) != "+cpu" {
 		t.Fatalf("parent subtree control = %q, want %q", got, "+cpu")
+	}
+}
+
+func TestApplyCgroupIgnoresRootOverrideWithoutCgroupRequests(t *testing.T) {
+	t.Setenv("BOXR_CGROUP_ROOT", filepath.Join(t.TempDir(), "not-a-cgroup"))
+	cleanup, err := applyCgroup(os.Getpid(), Options{})
+	if err != nil {
+		t.Fatalf("applyCgroup with no resource controls: %v", err)
+	}
+	if cleanup != nil {
+		t.Fatal("applyCgroup returned a cleanup function without creating a cgroup")
+	}
+}
+
+func TestResolveCgroupRootDefaultsToSystemMount(t *testing.T) {
+	root, err := resolveCgroupRoot("")
+	if err != nil {
+		t.Fatalf("resolveCgroupRoot(default): %v", err)
+	}
+	if root != cgroupRoot {
+		t.Fatalf("default cgroup root = %q, want %q", root, cgroupRoot)
+	}
+}
+
+func TestResolveCgroupRootRejectsUnsafeOverrides(t *testing.T) {
+	for _, requested := range []string{"relative/path", filepath.Join(t.TempDir(), "missing")} {
+		if _, err := resolveCgroupRoot(requested); err == nil {
+			t.Errorf("resolveCgroupRoot(%q) unexpectedly succeeded", requested)
+		}
+	}
+	ordinaryDirectory := t.TempDir()
+	if _, err := resolveCgroupRoot(ordinaryDirectory); err == nil {
+		t.Fatal("ordinary filesystem directory was accepted as a cgroup v2 root")
 	}
 }
 

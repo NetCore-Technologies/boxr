@@ -4,8 +4,10 @@ package container
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -96,7 +98,7 @@ func TestChildProcessEnvironmentDropsHostVariablesForBuilds(t *testing.T) {
 	values := childProcessEnvironment(Options{
 		ClearEnv: true,
 		Env:      []string{"BUILD_MODE=release", "PATH=/build/bin"},
-	}, []string{"HOST_SECRET=should-not-leak", "PATH=/host/bin", "HOME=/home/test"})
+	}, []string{"HOST_SECRET=should-not-leak", "BOXR_ADMISSION_POLICY=/etc/boxr/host-policy.json", "PATH=/host/bin", "HOME=/home/test"})
 	if got, ok := testEnvironmentValue(values, "HOST_SECRET"); ok {
 		t.Fatalf("host secret leaked into build environment: %q", got)
 	}
@@ -108,6 +110,18 @@ func TestChildProcessEnvironmentDropsHostVariablesForBuilds(t *testing.T) {
 	}
 	if got, ok := testEnvironmentValue(values, "BUILD_MODE"); !ok || got != "release" {
 		t.Fatalf("BUILD_MODE = %q, present=%v", got, ok)
+	}
+	if got, ok := testEnvironmentValue(values, "BOXR_ADMISSION_POLICY"); ok {
+		t.Fatalf("host admission policy path leaked into workload environment: %q", got)
+	}
+}
+
+func TestChildProcessEnvironmentAllowsExplicitAdmissionVariableOverride(t *testing.T) {
+	values := childProcessEnvironment(Options{
+		Env: []string{"BOXR_ADMISSION_POLICY=/workload/explicit-policy.json"},
+	}, []string{"PATH=/usr/bin", "BOXR_ADMISSION_POLICY=/etc/boxr/host-policy.json"})
+	if got, ok := testEnvironmentValue(values, "BOXR_ADMISSION_POLICY"); !ok || got != "/workload/explicit-policy.json" {
+		t.Fatalf("explicit workload policy variable = %q, present=%v", got, ok)
 	}
 }
 
@@ -163,5 +177,259 @@ func TestRunAsInitForwardsUserSignalsToWorkloadGroup(t *testing.T) {
 				t.Fatalf("runAsInit did not reap workload after forwarding %s", test.name)
 			}
 		})
+	}
+}
+
+func TestDropLinuxCapabilitiesKernelPostconditionsHelper(t *testing.T) {
+	if os.Getenv("BOXR_CAPABILITY_DROP_TEST_HELPER") != "1" {
+		return
+	}
+	if err := dropLinuxCapabilities([]string{"NET_RAW"}); err != nil {
+		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+			t.Log("BOXR_CAPABILITY_DROP_SKIPPED: runner does not delegate CAP_SETPCAP")
+			return
+		}
+		t.Fatalf("dropLinuxCapabilities(NET_RAW): %v", err)
+	}
+	state, err := readLinuxCapabilityState()
+	if err != nil {
+		t.Fatalf("read capability state after drop: %v", err)
+	}
+	if err := verifyDroppedCapabilityState(state, []string{"NET_RAW"}, false); err != nil {
+		t.Fatalf("kernel capability postcondition: %v", err)
+	}
+}
+
+func TestDropLinuxCapabilitiesVerifiesKernelPostconditionsInSubprocess(t *testing.T) {
+	command := exec.Command(os.Args[0], "-test.run=^TestDropLinuxCapabilitiesKernelPostconditionsHelper$")
+	command.Env = append(os.Environ(), "BOXR_CAPABILITY_DROP_TEST_HELPER=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("capability drop subprocess failed: %v\n%s", err, output)
+	}
+	if strings.Contains(string(output), "BOXR_CAPABILITY_DROP_SKIPPED") {
+		t.Skipf("kernel capability-drop integration unavailable: %s", strings.TrimSpace(string(output)))
+	}
+	if !strings.Contains(string(output), "PASS") && !strings.Contains(string(output), "ok") {
+		// The child test runner can suppress the package summary when the
+		// selected test succeeds; absence of an error exit remains the signal.
+		t.Logf("capability drop subprocess output: %s", strings.TrimSpace(string(output)))
+	}
+}
+
+func TestRuntimeOptionsPipeEnforcesSizeLimit(t *testing.T) {
+	valid := `{"name":"worker"}`
+	got, err := readRuntimeOptions(strings.NewReader(valid))
+	if err != nil || string(got) != valid {
+		t.Fatalf("readRuntimeOptions(valid) = %q, %v", got, err)
+	}
+	oversized := strings.Repeat("x", maxRuntimeOptionsBytes+1)
+	if _, err := readRuntimeOptions(strings.NewReader(oversized)); err == nil ||
+		!strings.Contains(err.Error(), "exceed") {
+		t.Fatalf("readRuntimeOptions(oversized) error = %v, want bounded-read error", err)
+	}
+}
+
+func TestHelperProcessEnvironmentDoesNotExposeConfiguredSecrets(t *testing.T) {
+	options := Options{Env: []string{
+		"DB_PASSWORD=runtime-secret",
+		"API_TOKEN=runtime-token",
+		"PATH=/app/bin",
+	}}
+	inherited := []string{"HOST_SECRET=parent-value", "PATH=/host/bin"}
+	got := helperProcessEnvironment(options, inherited)
+	for _, key := range []string{"DB_PASSWORD", "API_TOKEN"} {
+		if value, ok := testEnvironmentValue(got, key); ok {
+			t.Errorf("runtime option %s leaked into helper environment: %q", key, value)
+		}
+	}
+	if value, ok := testEnvironmentValue(got, "PATH"); !ok || value != "/app/bin" {
+		t.Errorf("helper PATH = %q, present=%v; rootfs command lookup must honour the runtime PATH override", value, ok)
+	}
+	if value, ok := testEnvironmentValue(got, "HOST_SECRET"); !ok || value != "parent-value" {
+		t.Errorf("non-clear helper should retain inherited host environment: %q, present=%v", value, ok)
+	}
+
+	clean := helperProcessEnvironment(Options{
+		ClearEnv: true,
+		Env:      []string{"DB_PASSWORD=runtime-secret", "PATH=/workload/bin"},
+	}, inherited)
+	if _, ok := testEnvironmentValue(clean, "HOST_SECRET"); ok {
+		t.Fatal("clear-env helper retained a host environment variable")
+	}
+	if _, ok := testEnvironmentValue(clean, "DB_PASSWORD"); ok {
+		t.Fatal("clear-env helper received a workload secret override")
+	}
+	if value, ok := testEnvironmentValue(clean, "PATH"); !ok || value != "/workload/bin" {
+		t.Errorf("clear-env helper PATH = %q, present=%v", value, ok)
+	}
+}
+
+func TestRunAsInitWithEnvPassesExplicitWorkloadEnvironment(t *testing.T) {
+	err := runAsInitWithEnv(
+		[]string{"/bin/sh", "-c", "test \"$BOXR_PIPE_SECRET\" = \"workload-only\""},
+		make(chan os.Signal),
+		[]string{"PATH=/usr/bin:/bin", "BOXR_PIPE_SECRET=workload-only"},
+	)
+	if err != nil {
+		t.Fatalf("runAsInitWithEnv() did not pass the explicit workload environment: %v", err)
+	}
+}
+
+func TestRuntimeOptionsPipeDescriptorHelper(t *testing.T) {
+	if os.Getenv("BOXR_OPTIONS_PIPE_TEST_HELPER") != "1" {
+		return
+	}
+	optionsFile := os.NewFile(4, "boxr-options-test")
+	if optionsFile == nil {
+		t.Fatal("runtime options descriptor 4 is unavailable")
+	}
+	encoded, readErr := readRuntimeOptions(optionsFile)
+	closeErr := optionsFile.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		t.Fatalf("read runtime options descriptor: %v", err)
+	}
+	var options struct {
+		Name string   `json:"name"`
+		Env  []string `json:"env"`
+	}
+	if err := json.Unmarshal(encoded, &options); err != nil {
+		t.Fatalf("decode runtime options descriptor: %v", err)
+	}
+	if options.Name != "pipe-test" || !strings.Contains(strings.Join(options.Env, "\\n"), "PIPE_ONLY_VALUE=private") {
+		t.Fatalf("runtime options payload did not arrive through fd 4")
+	}
+	for _, argument := range os.Args {
+		if strings.Contains(argument, "PIPE_ONLY_VALUE=private") {
+			t.Fatal("runtime options value appeared in helper argv")
+		}
+	}
+	_, _ = os.Stdout.WriteString("options-fd4-ok")
+}
+
+func TestRuntimeOptionsAreDeliveredThroughInheritedDescriptorFour(t *testing.T) {
+	barrier, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer barrier.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+
+	command := exec.Command(os.Args[0], "-test.run=^TestRuntimeOptionsPipeDescriptorHelper$")
+	command.ExtraFiles = []*os.File{barrier, reader}
+	command.Env = append(os.Environ(), "BOXR_OPTIONS_PIPE_TEST_HELPER=1")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Start(); err != nil {
+		t.Fatalf("start options-pipe helper: %v", err)
+	}
+	_ = reader.Close()
+	payload := []byte(`{"name":"pipe-test","env":["PIPE_ONLY_VALUE=private"]}`)
+	written, writeErr := writer.Write(payload)
+	closeErr := writer.Close()
+	if writeErr != nil || closeErr != nil || written != len(payload) {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		t.Fatalf("write options pipe: written=%d/%d write=%v close=%v", written, len(payload), writeErr, closeErr)
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatalf("options-pipe helper failed: %v (output %q)", err, output.String())
+	}
+	if output.String() != "options-fd4-ok" {
+		t.Fatalf("options-pipe helper output = %q", output.String())
+	}
+}
+
+func TestInheritedSecretDescriptorHelper(t *testing.T) {
+	if os.Getenv("BOXR_SECRET_DESCRIPTOR_TEST_HELPER") != "1" {
+		return
+	}
+	payloads, err := readInheritedSecrets([]SecretMount{{Name: "descriptor-test"}})
+	if err != nil {
+		t.Fatalf("read inherited secret descriptor: %v", err)
+	}
+	defer wipeSecretPayloads(payloads)
+	if len(payloads) != 1 || payloads[0].Name != "descriptor-test" ||
+		string(payloads[0].Data) != "descriptor-secret-value" {
+		t.Fatal("inherited secret descriptor payload did not match")
+	}
+	_, _ = os.Stdout.WriteString("secret-fd5-ok")
+}
+
+func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
+	secret, err := createSealedSecretMemfd("descriptor-test", []byte("descriptor-secret-value"))
+	if err != nil {
+		t.Fatalf("create sealed secret: %v", err)
+	}
+	defer secret.Close()
+	descriptorThree, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer descriptorThree.Close()
+	descriptorFour, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer descriptorFour.Close()
+
+	command := exec.Command(os.Args[0], "-test.run=^TestInheritedSecretDescriptorHelper$")
+	command.ExtraFiles = []*os.File{descriptorThree, descriptorFour, secret}
+	command.Env = append(os.Environ(), "BOXR_SECRET_DESCRIPTOR_TEST_HELPER=1")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Run(); err != nil {
+		t.Fatalf("secret descriptor helper failed: %v (output %q)", err, output.String())
+	}
+	if output.String() != "secret-fd5-ok" {
+		t.Fatalf("secret descriptor helper output = %q", output.String())
+	}
+}
+
+func TestHelperProcessEnvironmentDoesNotExposeHostAdmissionPolicy(t *testing.T) {
+	environment := helperProcessEnvironment(Options{}, []string{
+		"PATH=/usr/bin",
+		"BOXR_ADMISSION_POLICY=/etc/boxr/admission.json",
+		"KEEP_ME=present",
+	})
+	if _, ok := testEnvironmentValue(environment, "BOXR_ADMISSION_POLICY"); ok {
+		t.Fatalf("host admission policy path leaked into helper environment: %#v", environment)
+	}
+	if value, ok := testEnvironmentValue(environment, "KEEP_ME"); !ok || value != "present" {
+		t.Fatalf("unrelated host environment was not preserved: value=%q present=%v", value, ok)
+	}
+}
+
+func TestRunWithSealedSecretsRetainsCallerDescriptorsForRestartAttempts(t *testing.T) {
+	secret, err := createSealedSecretMemfd("restart-token", []byte("restart-token-value"))
+	if err != nil {
+		t.Fatalf("create sealed secret: %v", err)
+	}
+	defer secret.Close()
+	options := Options{
+		RootFS:       t.TempDir(),
+		SecretMounts: []SecretMount{{Name: "restart-token"}},
+	}
+	files := []*os.File{secret}
+
+	// A failed first attempt must not consume the caller-owned descriptor;
+	// the detached supervisor may need the same sealed snapshot for the next
+	// attempt when an on-failure/always restart policy applies.
+	err = RunWithSealedSecrets("", nil, options, files, Hooks{})
+	if err == nil || !strings.Contains(err.Error(), "command cannot be empty") {
+		t.Fatalf("empty command error = %v", err)
+	}
+	if _, err := secret.Stat(); err != nil {
+		t.Fatalf("caller-owned sealed descriptor was closed after failed attempt: %v", err)
+	}
+	if err := ValidateSealedSecretFiles(options.SecretMounts, files); err != nil {
+		t.Fatalf("same sealed descriptor cannot be reused for the next attempt: %v", err)
 	}
 }

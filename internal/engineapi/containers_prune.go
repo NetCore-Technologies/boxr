@@ -91,6 +91,11 @@ func (s *Server) handleContainerPrune(writer http.ResponseWriter, request *http.
 			writeError(writer, http.StatusInternalServerError, fmt.Errorf("remove container %s during prune: %w", record.ID, removeErr))
 			return
 		}
+		if err := s.closeContainerSecretDescriptors(record.ID); err != nil {
+			unlock()
+			writeError(writer, http.StatusInternalServerError, fmt.Errorf("close pruned container secret descriptors: %w", err))
+			return
+		}
 		unlock()
 		result.ContainersDeleted = append(result.ContainersDeleted, record.ID)
 	}

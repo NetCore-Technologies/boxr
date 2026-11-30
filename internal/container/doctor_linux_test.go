@@ -87,14 +87,115 @@ func TestCgroupDiagnosticsAtReportsUnavailableFilesystem(t *testing.T) {
 
 func TestDoctorIncludesPlatformAndSecurityChecks(t *testing.T) {
 	checks := Doctor()
-	if len(checks) < 7 {
+	if len(checks) < 9 {
 		t.Fatalf("Doctor() returned only %d checks", len(checks))
 	}
 	if checks[0].Name != "Platform" || checks[0].Status != DiagnosticOK {
 		t.Fatalf("platform check = %#v, want Linux OK", checks[0])
 	}
+	seen := make(map[string]bool, len(checks))
+	for _, check := range checks {
+		seen[check.Name] = true
+	}
+	for _, required := range []string{"User namespace", "Rootless ID mappings", "Landlock", "AppArmor", "SELinux", "Capability sets", "Ambient capabilities", "cgroup v2"} {
+		if !seen[required] {
+			t.Errorf("Doctor() omitted the %q readiness check: %#v", required, checks)
+		}
+	}
 	last := checks[len(checks)-1]
 	if last.Name != "Security boundary" || last.Status != DiagnosticWarn {
 		t.Fatalf("last check = %#v, want security warning", last)
+	}
+}
+
+func TestLSMDiagnosticsAtReportsEnabledSecurityModules(t *testing.T) {
+	root := t.TempDir()
+	lsmPath := filepath.Join(root, "lsm")
+	appArmorPath := filepath.Join(root, "apparmor-enabled")
+	selinuxPath := filepath.Join(root, "selinux-enforce")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	find := func(checks []Diagnostic, name string) Diagnostic {
+		t.Helper()
+		for _, check := range checks {
+			if check.Name == name {
+				return check
+			}
+		}
+		t.Fatalf("missing %s diagnostic: %#v", name, checks)
+		return Diagnostic{}
+	}
+
+	write(lsmPath, "landlock,apparmor,selinux,yama\n")
+	write(appArmorPath, "Y\n")
+	write(selinuxPath, "1\n")
+	checks := lsmDiagnosticsAt(lsmPath, appArmorPath, selinuxPath)
+	for _, name := range []string{"AppArmor", "SELinux"} {
+		if got := find(checks, name); got.Status != DiagnosticOK {
+			t.Errorf("%s enabled diagnostic = %#v, want OK", name, got)
+		}
+	}
+
+	write(appArmorPath, "N\n")
+	write(selinuxPath, "0\n")
+	checks = lsmDiagnosticsAt(lsmPath, appArmorPath, selinuxPath)
+	for _, name := range []string{"AppArmor", "SELinux"} {
+		if got := find(checks, name); got.Status != DiagnosticWarn {
+			t.Errorf("%s disabled/permissive diagnostic = %#v, want warning", name, got)
+		}
+	}
+	if got := find(checks, "SELinux"); !strings.Contains(got.Detail, "permissive") {
+		t.Errorf("SELinux mode detail = %q, want permissive explanation", got.Detail)
+	}
+}
+
+func TestLSMDiagnosticsAtHandlesUnavailableAndUnknownInterfaces(t *testing.T) {
+	root := t.TempDir()
+	lsmPath := filepath.Join(root, "lsm")
+	appArmorPath := filepath.Join(root, "apparmor-enabled")
+	selinuxPath := filepath.Join(root, "selinux-enforce")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	find := func(checks []Diagnostic, name string) Diagnostic {
+		t.Helper()
+		for _, check := range checks {
+			if check.Name == name {
+				return check
+			}
+		}
+		t.Fatalf("missing %s diagnostic: %#v", name, checks)
+		return Diagnostic{}
+	}
+
+	write(lsmPath, "apparmor,selinux\n")
+	checks := lsmDiagnosticsAt(lsmPath, appArmorPath, selinuxPath)
+	for _, name := range []string{"AppArmor", "SELinux"} {
+		if got := find(checks, name); got.Status != DiagnosticWarn {
+			t.Errorf("%s without a readable mode marker = %#v, want warning", name, got)
+		}
+	}
+
+	write(appArmorPath, "maybe\n")
+	write(selinuxPath, "unknown\n")
+	checks = lsmDiagnosticsAt(lsmPath, appArmorPath, selinuxPath)
+	for _, name := range []string{"AppArmor", "SELinux"} {
+		if got := find(checks, name); got.Status != DiagnosticWarn {
+			t.Errorf("%s with an unknown marker = %#v, want warning", name, got)
+		}
+	}
+
+	checks = lsmDiagnosticsAt(filepath.Join(root, "missing-lsm"), filepath.Join(root, "missing-apparmor"), filepath.Join(root, "missing-selinux"))
+	for _, name := range []string{"AppArmor", "SELinux"} {
+		if got := find(checks, name); got.Status != DiagnosticWarn {
+			t.Errorf("%s with unavailable kernel interfaces = %#v, want warning", name, got)
+		}
 	}
 }

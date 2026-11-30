@@ -12,11 +12,49 @@ import (
 	"time"
 )
 
+const MaxSecretMounts = 32
+
+// SecretMount records a secret name without storing the secret bytes or its
+// host source path in container state.
+type SecretMount struct {
+	Name string `json:"name"`
+}
+
+// SecretSource supplies a host-side file to RunWithSecrets. Its Path is kept
+// outside Options and is never serialized to the namespace helper.
+type SecretSource struct {
+	Name string
+	Path string
+}
+
+func validateSecretName(name string) error {
+	if name == "" || len(name) > 128 || name == "." || name == ".." {
+		return fmt.Errorf("secret name must be 1-128 characters")
+	}
+	for index, character := range name {
+		valid := character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			index > 0 && (character == '.' || character == '_' || character == '-')
+		if !valid {
+			return fmt.Errorf("secret name %q may contain only letters, digits, '.', '_' and '-' and must start with a letter or digit", name)
+		}
+	}
+	return nil
+}
+
+// ValidateSecretName validates a Docker/Compose-compatible secret identifier
+// without requiring a root filesystem or starting a container.
+func ValidateSecretName(name string) error {
+	return validateSecretName(name)
+}
+
 // Options configures a container process. Resource limits are opt-in. The
 // default filesystem and network modes intentionally preserve the original
 // boxr v0.1 behaviour unless a root filesystem or isolated network is asked for.
 type Options struct {
 	SecurityProfile     string             `json:"securityProfile,omitempty"`
+	AdmissionPolicyPath string             `json:"admissionPolicyPath,omitempty"`
 	ResourceProfile     string             `json:"resourceProfile,omitempty"`
 	Name                string             `json:"name,omitempty"`
 	User                string             `json:"user,omitempty"`
@@ -49,9 +87,13 @@ type Options struct {
 	RootFS              string             `json:"rootfs,omitempty"`
 	OverlayDir          string             `json:"overlayDir,omitempty"`
 	ReadOnlyRootFS      bool               `json:"readOnlyRootfs,omitempty"`
+	Landlock            bool               `json:"landlock,omitempty"`
+	AppArmorProfile     string             `json:"appArmorProfile,omitempty"`
+	SELinuxLabel        string             `json:"selinuxLabel,omitempty"`
 	MountProc           bool               `json:"mountProc,omitempty"`
 	BindMounts          []BindMount        `json:"bindMounts,omitempty"`
 	TmpfsMounts         []TmpfsMount       `json:"tmpfsMounts,omitempty"`
+	SecretMounts        []SecretMount      `json:"secretMounts,omitempty"`
 	NetworkMode         string             `json:"networkMode,omitempty"`
 	NetworkName         string             `json:"networkName,omitempty"`
 	PublishedPorts      []PortMapping      `json:"publishedPorts,omitempty"`
@@ -61,6 +103,7 @@ type Options struct {
 	UserNamespace       bool               `json:"userNamespace,omitempty"`
 	NoNewPrivileges     bool               `json:"noNewPrivileges,omitempty"`
 	SeccompProfile      string             `json:"seccompProfile,omitempty"`
+	SeccompPolicy       *SeccompPolicy     `json:"seccompPolicy,omitempty"`
 	DropCapabilities    []string           `json:"dropCapabilities,omitempty"`
 }
 
@@ -270,6 +313,7 @@ type BindMount struct {
 	Source     string `json:"source"`
 	Target     string `json:"target"`
 	ReadOnly   bool   `json:"readOnly,omitempty"`
+	IDMapped   bool   `json:"idMapped,omitempty"`
 	VolumeName string `json:"volumeName,omitempty"`
 	CopyUp     bool   `json:"copyUp,omitempty"`
 }
@@ -429,13 +473,42 @@ func (o Options) Validate() error {
 		}
 		normalizedPorts = append(normalizedPorts, normalized)
 	}
-	needsRootFS := o.ReadOnlyRootFS || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || o.OverlayDir != ""
+	needsRootFS := o.ReadOnlyRootFS || o.Landlock || o.MountProc || len(o.BindMounts) > 0 || len(o.TmpfsMounts) > 0 || len(o.SecretMounts) > 0 || o.OverlayDir != ""
 	if needsRootFS && o.RootFS == "" {
 		return fmt.Errorf("--rootfs is required with rootfs, bind, tmpfs, or proc mount options")
 	}
 	if o.RootFS != "" {
 		if !filepath.IsAbs(o.RootFS) || filepath.Clean(o.RootFS) == "/" {
 			return fmt.Errorf("rootfs must be an absolute directory other than the host root /")
+		}
+	}
+	if o.Landlock && runtime.GOOS != "linux" {
+		return fmt.Errorf("--landlock is supported only on Linux")
+	}
+	if o.Landlock && (!o.ReadOnlyRootFS || o.RootFS == "") {
+		return fmt.Errorf("Landlock rootfs policy requires --rootfs and --read-only-rootfs")
+	}
+	if o.AdmissionPolicyPath != "" {
+		if strings.TrimSpace(o.AdmissionPolicyPath) != o.AdmissionPolicyPath ||
+			len(o.AdmissionPolicyPath) > 4096 || strings.ContainsRune(o.AdmissionPolicyPath, '\x00') ||
+			!filepath.IsAbs(o.AdmissionPolicyPath) || filepath.Clean(o.AdmissionPolicyPath) != o.AdmissionPolicyPath {
+			return fmt.Errorf("admission policy path must be a clean absolute path")
+		}
+	}
+	if o.AppArmorProfile != "" {
+		if err := validateAppArmorProfileName(o.AppArmorProfile); err != nil {
+			return fmt.Errorf("AppArmor profile: %w", err)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("AppArmor profiles are supported only on Linux")
+		}
+	}
+	if o.SELinuxLabel != "" {
+		if err := validateSELinuxExecContext(o.SELinuxLabel); err != nil {
+			return fmt.Errorf("SELinux label: %w", err)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("SELinux execution labels are supported only on Linux")
 		}
 	}
 	if o.OverlayDir != "" {
@@ -466,6 +539,9 @@ func (o Options) Validate() error {
 		if hasDotDot(mount.Target) {
 			return fmt.Errorf("bind mount %d target cannot contain '..'", i+1)
 		}
+		if mount.IDMapped && !o.UserNamespace {
+			return fmt.Errorf("bind mount %d: idmapped mounts require --userns", i+1)
+		}
 	}
 	for i, mount := range o.TmpfsMounts {
 		if !filepath.IsAbs(mount.Target) || filepath.Clean(mount.Target) == "/" || hasDotDot(mount.Target) {
@@ -475,8 +551,44 @@ func (o Options) Validate() error {
 			return fmt.Errorf("tmpfs mount %d has an invalid size or mode", i+1)
 		}
 	}
+
+	if len(o.SecretMounts) > MaxSecretMounts {
+		return fmt.Errorf("at most %d secret files are supported", MaxSecretMounts)
+	}
+	seenSecrets := make(map[string]struct{}, len(o.SecretMounts))
+	for index, secret := range o.SecretMounts {
+		if err := validateSecretName(secret.Name); err != nil {
+			return fmt.Errorf("secret %d: %w", index+1, err)
+		}
+		if _, exists := seenSecrets[secret.Name]; exists {
+			return fmt.Errorf("secret name %q is configured more than once", secret.Name)
+		}
+		seenSecrets[secret.Name] = struct{}{}
+	}
+	if len(o.SecretMounts) > 0 {
+		const secretDirectory = "/run/secrets"
+		for index, mount := range o.BindMounts {
+			target := filepath.Clean(mount.Target)
+			if pathWithin(target, secretDirectory) || pathWithin(secretDirectory, target) {
+				return fmt.Errorf("bind mount %d overlaps the reserved /run/secrets directory", index+1)
+			}
+		}
+		for index, mount := range o.TmpfsMounts {
+			target := filepath.Clean(mount.Target)
+			if pathWithin(target, secretDirectory) || pathWithin(secretDirectory, target) {
+				return fmt.Errorf("tmpfs mount %d overlaps the reserved /run/secrets directory", index+1)
+			}
+		}
+	}
 	if !seccompProfileSupported(o.SeccompProfile) {
-		return fmt.Errorf("seccomp profile %q is unsupported on %s/%s (supported Linux profile: baseline)", o.SeccompProfile, runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("seccomp profile %q is unsupported on %s/%s", o.SeccompProfile, runtime.GOOS, runtime.GOARCH)
+	}
+	if o.SeccompProfile == "custom" {
+		if err := ValidateSeccompPolicySyscalls(o.SeccompPolicy); err != nil {
+			return fmt.Errorf("custom seccomp policy: %w", err)
+		}
+	} else if o.SeccompPolicy != nil {
+		return fmt.Errorf("seccompPolicy requires seccompProfile custom")
 	}
 	for _, capability := range o.DropCapabilities {
 		if _, ok := capabilityNumber(capability); !ok && !strings.EqualFold(capability, "ALL") {
@@ -491,16 +603,11 @@ func ValidateUserSpec(spec string) error {
 	return validateUserSpec(spec)
 }
 
-// ValidateUserSpecForNamespace validates a user specification against the
-// current user-namespace mapping, which maps only container UID/GID zero.
+// ValidateUserSpecForNamespace validates the syntax of a container user.
+// Whether the identity is mapped is checked inside the active namespace,
+// after Boxr has installed the account's subordinate UID/GID extents.
 func ValidateUserSpecForNamespace(spec string, userNamespace bool) error {
-	if err := validateUserSpec(spec); err != nil {
-		return err
-	}
-	if userNamespace && !userSpecIsRoot(spec) {
-		return fmt.Errorf("non-root container users are not supported with the current single-ID user namespace mapping")
-	}
-	return nil
+	return validateUserSpec(spec)
 }
 
 func validateUserSpec(spec string) error {
@@ -618,6 +725,7 @@ func (o *Options) ApplySecurityProfile() error {
 		o.NoNewPrivileges = true
 		o.SeccompProfile = "baseline"
 		o.ReadOnlyRootFS = true
+		o.Landlock = true
 		o.DropCapabilities = []string{"ALL"}
 	default:
 		return fmt.Errorf("unknown security profile %q (supported: default, baseline, restricted, untrusted)", o.SecurityProfile)

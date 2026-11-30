@@ -79,12 +79,34 @@ func TestResolveContainerUserAtRejectsUnknownNamesAndMalformedIDs(t *testing.T) 
 }
 
 func TestIdentityDatabaseIsBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "passwd")
+	root := t.TempDir()
+	path := filepath.Join(root, "passwd")
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxIdentityDatabaseBytes+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readIdentityDatabase(path); err == nil {
+	if _, err := readIdentityDatabase(root, "passwd"); err == nil {
 		t.Fatal("oversized identity database was accepted")
+	}
+}
+
+func TestIdentityDatabaseRejectsPathsOutsideRootfs(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "host-passwd")
+	if err := os.WriteFile(outside, []byte("host:x:1000:1000::/root:/bin/sh\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "etc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "etc", "passwd")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	if _, err := readIdentityDatabase(root, filepath.Join("etc", "passwd")); err == nil {
+		t.Fatal("identity database symlink escaping the container rootfs was followed")
+	}
+	if _, err := readIdentityDatabase(root, filepath.Join("..", filepath.Base(outside))); err == nil {
+		t.Fatal("identity database path traversal was accepted")
 	}
 }
 
@@ -94,39 +116,23 @@ func TestOptionsValidateContainerUserSpecAndUserNamespaceMapping(t *testing.T) {
 			t.Errorf("Options{User:%q}.Validate() succeeded", spec)
 		}
 	}
-	for _, spec := range []string{"", "root", "0", "root:root", "0:0", ":0"} {
+	for _, spec := range []string{"", "root", "0", "root:root", "0:0", ":0", "1000:1000", "alice:users"} {
 		if err := (Options{User: spec, UserNamespace: true}).Validate(); err != nil {
-			t.Errorf("root user spec %q rejected in user namespace: %v", spec, err)
+			t.Errorf("valid user spec %q rejected in user namespace: %v", spec, err)
 		}
 	}
-	if err := (Options{User: "1000:1000", UserNamespace: true}).Validate(); err == nil {
-		t.Fatal("non-root user was accepted by the single-ID user namespace mapping")
-	}
 }
 
-func TestPrepareExecUserRejectsNonRootInSingleIDUserNamespace(t *testing.T) {
-	_, _, err := PrepareExecUser("40000:40000", true)
-	if err == nil {
-		t.Fatal("non-root exec identity was accepted in a single-ID user namespace")
+func TestVerifyUserNamespaceIdentityMapsRequiresBothIDs(t *testing.T) {
+	uidMap := []byte("0 1000 1\n1 100000 65536\n")
+	gidMap := []byte("0 1000 1\n1 200000 65536\n")
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 2000, 3000); err != nil {
+		t.Fatalf("mapped non-root identity rejected: %v", err)
 	}
-}
-
-func TestPrepareExecUserAllowsRootInSingleIDUserNamespace(t *testing.T) {
-	t.Setenv("HOME", "/")
-	finish, preserveSetUID, err := PrepareExecUser("0:0", true)
-	if err != nil {
-		t.Fatal(err)
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 70000, 3000); err == nil {
+		t.Fatal("unmapped UID was accepted")
 	}
-	if preserveSetUID {
-		t.Fatal("root user switch should not need to preserve CAP_SETUID")
-	}
-	if finish == nil {
-		t.Fatal("root user preparation returned no completion function")
-	}
-	if err := finish(); err != nil {
-		t.Fatal(err)
-	}
-	if got := os.Getenv("HOME"); got != "/root" {
-		t.Fatalf("HOME=%q, want /root", got)
+	if err := verifyUserNamespaceIdentityMaps(uidMap, gidMap, 2000, 70000); err == nil {
+		t.Fatal("unmapped GID was accepted")
 	}
 }

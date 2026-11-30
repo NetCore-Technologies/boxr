@@ -24,7 +24,7 @@ boxr deploy pull compose.yaml
 boxr deploy up compose.yaml
 ```
 
-The current translator supports interpolated `image` references, string or array `command` and `entrypoint`, `environment` maps/lists, relative or absolute `env_file` paths, `depends_on` with `service_started`, `service_healthy`, and `service_completed_successfully`, `profiles`, `labels`, `working_dir`, `hostname`, `user`, `init: true`, `mem_limit`, `mem_reservation`, `cpus`, `cpu_shares`, `pids_limit`, per-service `stop_signal` and `stop_grace_period`, short-form IPv4 TCP/UDP `ports`, Docker-compatible `healthcheck` tests, `read_only` root filesystems, validated Linux `cap_drop` lists, external named volumes, existing host bind mounts and a strict long-form mount subset. Compose interpolation supports `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR-default}`, required-variable forms `${VAR:?message}` and `${VAR?message}`, alternate forms `${VAR:+value}` and `${VAR+value}`, and `$` escaping. Values come from the Compose file's project `.env` file, with the Boxr process environment taking precedence; `.env` values are not automatically copied into containers. Undefined variables fail validation instead of silently producing an incomplete image or command. Single-quoted YAML scalars and mapping keys remain literal. Command strings are tokenized with quote handling and are not run through a shell. Named volumes must be declared at the top level with `external: true` (or `external.name`) and must already exist as Boxr-managed volumes; create them with `boxr volume create NAME`. Relative bind paths resolve from the Compose file directory, and bind sources must already exist as a regular file or directory with no symlink components. Short-form `SOURCE:TARGET[:ro|rw]` mounts remain supported. Long-form `bind`, `volume` and `tmpfs` mounts are supported with strict validation: bind sources must exist, host-path auto-creation and symlinks are rejected, bind propagation is `rprivate` only, volumes must be pre-created external Boxr volumes with `volume.nocopy: true`, and tmpfs requires a positive size up to 1 GiB per mount (2 GiB total) with an optional numeric mode. Unknown options, unsupported subpaths/relabeling, duplicate targets and nested targets are rejected. A service must explicitly select `network_mode: none`, `network_mode: host`, or one pre-created external Boxr bridge network. For the latter, declare an external network in Compose and create it first with `boxr network create`; published ports require that external bridge. The implicit Compose default bridge, multiple networks, network aliases and service-name DNS are not implemented.
+The current translator supports interpolated `image` references, string or array `command` and `entrypoint`, `environment` maps/lists, relative or absolute `env_file` paths, `depends_on` with `service_started`, `service_healthy`, and `service_completed_successfully`, `profiles`, `labels`, `working_dir`, `hostname`, `user`, `init: true`, `mem_limit`, `mem_reservation`, `cpus`, `cpu_shares`, `pids_limit`, per-service `stop_signal` and `stop_grace_period`, short-form IPv4 TCP/UDP `ports`, Docker-compatible `healthcheck` tests, `read_only` root filesystems, validated Linux `cap_drop` lists, external named volumes, existing host bind mounts and a strict long-form mount subset, plus file-backed top-level Compose secrets assigned to individual services. Compose interpolation supports `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR-default}`, required-variable forms `${VAR:?message}` and `${VAR?message}`, alternate forms `${VAR:+value}` and `${VAR+value}`, and `$` escaping. Values come from the Compose file's project `.env` file, with the Boxr process environment taking precedence; `.env` values are not automatically copied into containers. Undefined variables fail validation instead of silently producing an incomplete image or command. Single-quoted YAML scalars and mapping keys remain literal. Command strings are tokenized with quote handling and are not run through a shell. Named volumes must be declared at the top level with `external: true` (or `external.name`) and must already exist as Boxr-managed volumes; create them with `boxr volume create NAME`. Relative bind paths resolve from the Compose file directory, and bind sources must already exist as a regular file or directory with no symlink components. Short-form `SOURCE:TARGET[:ro|rw]` mounts remain supported. Long-form `bind`, `volume` and `tmpfs` mounts are supported with strict validation: bind sources must exist, host-path auto-creation and symlinks are rejected, bind propagation is `rprivate` only, volumes must be pre-created external Boxr volumes with `volume.nocopy: true`, and tmpfs requires a positive size up to 1 GiB per mount (2 GiB total) with an optional numeric mode. Unknown options, unsupported subpaths/relabeling, duplicate targets and nested targets are rejected. A service must explicitly select `network_mode: none`, `network_mode: host`, or one pre-created external Boxr bridge network. For the latter, declare an external network in Compose and create it first with `boxr network create`; published ports require that external bridge. The implicit Compose default bridge, multiple networks, network aliases and service-name DNS are not implemented.
 
 ```yaml
 name: sample-stack
@@ -166,7 +166,36 @@ boxr deploy down --time 20s --remove sample-app
 
 Each service receives a stable stack-scoped container name and reserved metadata labels so `deploy ps` and `deploy down` only operate on that deployment. `deploy ps --json` omits command text, environment values, labels and host paths. Existing records with the same generated names must be removed with `deploy down --remove` before reusing a stack name. `deploy down` keeps completed records and logs by default; use `--remove` to delete them.
 
-The supervisor is attached and must remain running to monitor unexpected service exits. Detached mode, restart policies, service DNS, bridge networking, port publishing, secret mounts, cross-host scheduling and rolling updates are not implemented by this milestone. Dependencies guarantee start order and, when configured, a one-time readiness gate; they do not provide recurring liveness monitoring.
+The supervisor is attached and must remain running to monitor unexpected service exits. Detached mode, restart policies, service DNS, bridge networking, port publishing, cross-host scheduling and rolling updates are not implemented by this milestone. Dependencies guarantee start order and, when configured, a one-time readiness gate; they do not provide recurring liveness monitoring.
+
+
+## File-backed Compose secrets
+
+Compose file-backed secrets are supported for Linux services that run from an image or explicit rootfs:
+
+```yaml
+services:
+  api:
+    image: ghcr.io/example/api:1.2.3
+    network_mode: none
+    secrets:
+      - db-password
+      - source: api-token
+        target: api-token
+        mode: 0400
+
+secrets:
+  db-password:
+    file: ./secrets/db-password
+  api-token:
+    file: ./secrets/api-token
+```
+
+Secret source paths resolve relative to the Compose file directory. Each source must be a regular non-symlink file with no group/other permission bits (mode `0600` or stricter); Boxr enforces the native runtime limits of 32 files, 1 MiB per file and 4 MiB combined. A service may use short-form names or long-form mappings with `source`, an optional `target` equal to the source name, and optional `mode: 0400`. Custom `uid`/`gid`, alternate target paths, weaker modes, external secret stores, environment-backed secrets, Compose configs and unreferenced/undefined secret names are rejected.
+
+At runtime, Boxr snapshots the source files into sealed memfds and installs them at `/run/secrets/NAME` in a private read-only tmpfs before the workload executes. Source paths remain runtime-only: they are excluded from serialized manifests, plans, state records and inspect output. Plans show only the number and names of each service's secrets. The supervisor re-supplies the source paths to the service's Boxr run process and the runtime revalidates the files immediately before creating the sealed snapshots; provision and protect those host files for every deployment start. Secret values are not inserted into workload environment variables or the namespace helper's argv/environment.
+
+This is a constrained file-source implementation, not the full Compose secret subsystem. Docker Engine API `HostConfig.Secrets`, Compose external providers, custom target ownership and Compose configs are not implemented.
 
 ## Deterministic ordering
 
@@ -178,4 +207,4 @@ A plan reports the number of command arguments, environment entries and labels w
 
 ## Scope and limitations
 
-This release provides validation, planning and an attached single-host lifecycle supervisor plus a constrained Compose YAML importer. It is not a drop-in Docker Compose replacement: detached daemon operation, Compose build contexts, Compose-managed volumes, service DNS, implicit/default networks, multiple network attachments, health-based dependency gates and stack-level health-failure rollback, Compose secrets/configs, rolling updates and cross-host scheduling are not implemented. A validated plan is not proof that its host resources or rootfs paths exist. Run workloads with `boxr run` after reviewing the plan.
+This release provides validation, planning and an attached single-host lifecycle supervisor plus a constrained Compose YAML importer. It is not a drop-in Docker Compose replacement: detached daemon operation, Compose build contexts, Compose-managed volumes, service DNS, implicit/default networks, multiple network attachments, health-based dependency gates and stack-level health-failure rollback, Compose configs, external secret stores, rolling updates and cross-host scheduling are not implemented. A validated plan is not proof that its host resources or rootfs paths exist. Run workloads with `boxr run` after reviewing the plan.

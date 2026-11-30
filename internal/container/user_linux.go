@@ -32,15 +32,40 @@ func prepareContainerUser(spec string, userNamespace bool) (func() error, bool, 
 		return nil, false, err
 	}
 	if userNamespace {
-		if identity.uid != 0 || identity.gid != 0 {
-			return nil, false, fmt.Errorf("user namespaces currently map only container UID/GID 0")
+		uid, err := uint32ID(identity.uid)
+		if err != nil {
+			return nil, false, fmt.Errorf("container UID: %w", err)
+		}
+		gid, err := uint32ID(identity.gid)
+		if err != nil {
+			return nil, false, fmt.Errorf("container GID: %w", err)
+		}
+		if err := verifyCurrentUserNamespaceIdentity(uid, gid); err != nil {
+			return nil, false, err
+		}
+		// setgroups is deliberately denied while installing unprivileged
+		// gid_map entries. The primary GID remains changeable within the
+		// mapped range; supplementary groups are not elevated from the host.
+		if identity.gid != os.Getegid() {
+			if err := syscall.Setgid(identity.gid); err != nil {
+				return nil, false, fmt.Errorf("set mapped primary GID %d: %w", identity.gid, err)
+			}
 		}
 		return func() error {
-			if identity.home != "" {
-				return os.Setenv("HOME", identity.home)
+			if identity.uid != os.Geteuid() {
+				if err := syscall.Setuid(identity.uid); err != nil {
+					return fmt.Errorf("set mapped UID %d: %w", identity.uid, err)
+				}
+			}
+			home := identity.home
+			if home == "" {
+				home = "/"
+			}
+			if err := os.Setenv("HOME", home); err != nil {
+				return fmt.Errorf("set HOME: %w", err)
 			}
 			return nil
-		}, false, nil
+		}, identity.uid != 0, nil
 	}
 
 	if os.Geteuid() != 0 {
@@ -89,7 +114,6 @@ func prepareContainerUser(spec string, userNamespace bool) (func() error, bool, 
 		return nil
 	}, identity.uid != 0, nil
 }
-
 func resolveContainerUserAt(root, spec string) (containerUserIdentity, error) {
 	var identity containerUserIdentity
 	if err := validateUserSpec(spec); err != nil {
@@ -157,7 +181,7 @@ type passwdEntry struct {
 }
 
 func findPasswdByName(root, name string) (passwdEntry, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "passwd"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "passwd"))
 	if err != nil {
 		return passwdEntry{}, false, err
 	}
@@ -180,7 +204,7 @@ func findPasswdByName(root, name string) (passwdEntry, bool, error) {
 }
 
 func findPasswdByUID(root string, uid int) (passwdEntry, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "passwd"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "passwd"))
 	if err != nil {
 		return passwdEntry{}, false, err
 	}
@@ -206,7 +230,7 @@ func findPasswdByUID(root string, uid int) (passwdEntry, bool, error) {
 }
 
 func findGroupByName(root, name string) (int, bool, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "group"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "group"))
 	if err != nil {
 		return 0, false, err
 	}
@@ -228,7 +252,7 @@ func findGroupByName(root, name string) (int, bool, error) {
 }
 
 func supplementaryGroupsForUser(root, user string, primaryGID int) ([]int, error) {
-	lines, err := readIdentityDatabase(filepath.Join(root, "etc", "group"))
+	lines, err := readIdentityDatabase(root, filepath.Join("etc", "group"))
 	if err != nil {
 		return nil, err
 	}
@@ -266,21 +290,30 @@ func supplementaryGroupsForUser(root, user string, primaryGID int) ([]int, error
 	return groups, nil
 }
 
-func readIdentityDatabase(path string) ([]string, error) {
-	file, err := os.Open(path)
+func readIdentityDatabase(rootPath, relativePath string) ([]string, error) {
+	if relativePath == "" || !filepath.IsLocal(relativePath) {
+		return nil, fmt.Errorf("identity database path %q must be relative to the container rootfs", relativePath)
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, fmt.Errorf("open container rootfs: %w", err)
+	}
+	defer root.Close()
+
+	file, err := root.Open(relativePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, fmt.Errorf("open %s in container rootfs: %w", relativePath, err)
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxIdentityDatabaseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s in container rootfs: %w", relativePath, err)
 	}
 	if len(data) > maxIdentityDatabaseBytes {
-		return nil, fmt.Errorf("%s exceeds the %d-byte identity database limit", path, maxIdentityDatabaseBytes)
+		return nil, fmt.Errorf("%s exceeds the %d-byte identity database limit", relativePath, maxIdentityDatabaseBytes)
 	}
 	return strings.Split(string(data), "\n"), nil
 }

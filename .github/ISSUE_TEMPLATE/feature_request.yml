@@ -1,0 +1,55 @@
+name: Feature request
+description: Propose a capability or improvement for Boxr.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Prefer a concrete user problem and an observable outcome over a solution that is only a new flag or UI control.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Who encounters this problem, and what is difficult or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Describe the behaviour users should be able to rely on.
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Example workflow
+      description: Show a representative CLI command, API interaction, Compose file or operator workflow.
+      render: shell
+    validations:
+      required: false
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and security considerations
+      description: Mention relevant Docker, OCI, Compose, Linux kernel, registry or storage expectations, and any trust-boundary implications.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Explain workarounds or other approaches you have evaluated.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and the Boxr roadmap.
+          required: true
+        - label: This request describes a user or operator problem, not only an implementation preference.
+          required: true

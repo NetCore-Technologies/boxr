@@ -2,7 +2,7 @@
 
 The CLI exposes this same inventory through `boxr features` and `boxr features --json`. This document is generated from the feature registry and checked by the CLI test suite.
 
-**Inventory size: 938 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
+**Inventory size: 947 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
 
 
 ## Implemented capabilities
@@ -34,7 +34,7 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 025. CPU weight
 026. block I/O weight
 027. PID count limit
-028. cgroup v2 controller delegation checks
+028. cgroup v2 controller delegation checks support an explicit BOXR_CGROUP_ROOT override validated against the cgroup v2 filesystem and fail closed when requested controllers are not delegated
 029. cgroup rollback on failed setup
 030. cgroup cleanup after exit
 031. namespace startup barrier
@@ -55,8 +55,8 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 046. private network namespace
 047. loopback interface activation
 048. host networking mode
-049. user namespace UID mapping
-050. user namespace GID mapping
+049. user namespace UID mapping includes the invoking UID plus every authorized non-overlapping subordinate UID range from /etc/subuid
+050. user namespace GID mapping includes the invoking GID plus every authorized non-overlapping subordinate GID range from /etc/subgid, with setgroups denied for unprivileged mapping
 051. capability name parser
 052. drop selected Linux capabilities
 053. drop all Linux capabilities
@@ -425,7 +425,7 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 416. restricted security profile enforces no-new-privileges and seccomp
 417. restricted security profile drops high-risk Linux capabilities
 418. untrusted security profile requires an explicit root filesystem
-419. untrusted security profile enforces read-only rootfs
+419. untrusted security profile enforces read-only rootfs with Landlock write restrictions for bind and tmpfs allowlisted paths
 420. security profiles apply after user flags so weaker flags cannot relax mandatory controls
 421. security profile is recorded in container metadata and dry-run plans
 422. strict JSON Schema for versioned run configuration
@@ -963,3 +963,13 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 
 
 938. Docker bridge network discovery maps container IDs names and endpoint aliases into private managed /etc/hosts files refreshed in place on attach and detach
+
+939. versioned custom seccomp profiles with argument-aware filters and strict schema validation
+940. AppArmor host LSM enabled-state diagnostics
+941. SELinux host enforcing and permissive diagnostics
+942. per-workload AppArmor and SELinux exec-boundary security transitions
+943. Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies
+944. Linux capability audit reads effective permitted inheritable bounding and ambient process capability masks
+945. requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set
+946. sealed memfd secret injection creates workload-owned mode-0400 files in a private read-only /run/secrets tmpfs without persisting source paths or exposing secret values in helper argv or environment
+947. file-backed Compose secrets resolve transient host sources validate private files and are re-supplied through sealed descriptors without serializing source paths

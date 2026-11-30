@@ -214,6 +214,32 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	if _, ok := options.Properties["securityProfile"]; !ok {
 		t.Fatal("schema does not describe securityProfile")
 	}
+	var seccompProfile struct {
+		Enum []string `json:"enum"`
+	}
+	if err := json.Unmarshal(options.Properties["seccompProfile"], &seccompProfile); err != nil {
+		t.Fatalf("decode seccompProfile schema: %v", err)
+	}
+	if !reflect.DeepEqual(seccompProfile.Enum, []string{"", "baseline", "custom"}) {
+		t.Fatalf("seccompProfile schema enum = %v", seccompProfile.Enum)
+	}
+	var seccompPolicy struct {
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(options.Properties["seccompPolicy"], &seccompPolicy); err != nil {
+		t.Fatalf("decode seccompPolicy schema: %v", err)
+	}
+	if seccompPolicy.AdditionalProperties {
+		t.Fatal("seccompPolicy schema must reject unknown properties")
+	}
+	for _, name := range []string{"version", "defaultAction", "syscalls"} {
+		if _, ok := seccompPolicy.Properties[name]; !ok {
+			t.Errorf("seccompPolicy schema does not describe %q", name)
+		}
+	}
+
 	var networkMode struct {
 		Enum []string `json:"enum"`
 	}
@@ -229,9 +255,152 @@ func TestJSONSchemaIsStrictAndDescribesSecurityProfiles(t *testing.T) {
 	if _, ok := options.Properties["publishedPorts"]; !ok {
 		t.Fatal("schema does not describe publishedPorts")
 	}
+	if _, ok := options.Properties["landlock"]; !ok {
+		t.Fatal("schema does not describe Landlock")
+	}
+	var bindMounts struct {
+		Items struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(options.Properties["bindMounts"], &bindMounts); err != nil {
+		t.Fatalf("decode bindMounts schema: %v", err)
+	}
+	if _, ok := bindMounts.Items.Properties["idMapped"]; !ok {
+		t.Fatal("bindMounts schema does not describe idMapped")
+	}
 	for _, name := range []string{"restartPolicy", "restartMaxRetries", "restartDelayMs"} {
 		if _, ok := options.Properties[name]; !ok {
 			t.Errorf("schema does not describe %s", name)
 		}
+	}
+}
+
+func TestConfigLoadsLSMExecutionLabels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lsm-run.json")
+	data := []byte(`{
+  "version": 1,
+  "command": ["/bin/true"],
+  "options": {
+    "appArmorProfile": "container-default",
+    "selinuxLabel": "system_u:system_r:container_t:s0:c123,c456"
+  }
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() rejected supported LSM options: %v", err)
+	}
+	if loaded.Options.AppArmorProfile != "container-default" ||
+		loaded.Options.SELinuxLabel != "system_u:system_r:container_t:s0:c123,c456" {
+		t.Fatalf("loaded LSM options = %#v", loaded.Options)
+	}
+}
+
+func TestJSONSchemaDescribesLSMExecutionLabels(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"appArmorProfile", "selinuxLabel"} {
+		if _, ok := options.Properties[name]; !ok {
+			t.Errorf("run configuration schema does not describe %s", name)
+		}
+	}
+}
+
+func TestConfigLoadsSecretNamesWithoutHostSourcePaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets-run.json")
+	data := []byte(`{
+  "version": 1,
+  "command": ["/bin/true"],
+  "options": {
+    "rootfs": "/tmp/rootfs",
+    "secretMounts": [
+      {"name": "db-password"},
+      {"name": "api-token"}
+    ]
+  }
+}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() rejected secret names: %v", err)
+	}
+	if len(loaded.Options.SecretMounts) != 2 ||
+		loaded.Options.SecretMounts[0].Name != "db-password" ||
+		loaded.Options.SecretMounts[1].Name != "api-token" {
+		t.Fatalf("loaded secret mounts = %#v", loaded.Options.SecretMounts)
+	}
+	encoded, err := json.Marshal(loaded.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "sourcePath") || strings.Contains(string(encoded), "/host/secret") {
+		t.Fatalf("Options unexpectedly contains a host source path: %s", encoded)
+	}
+}
+
+func TestJSONSchemaDescribesSecretNamesOnly(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	var secrets struct {
+		MaxItems int `json:"maxItems"`
+		Items    struct {
+			Required   []string                   `json:"required"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(options.Properties["secretMounts"], &secrets); err != nil {
+		t.Fatal(err)
+	}
+	if secrets.MaxItems != 32 || !reflect.DeepEqual(secrets.Items.Required, []string{"name"}) {
+		t.Fatalf("secret schema = %#v", secrets)
+	}
+	if _, ok := secrets.Items.Properties["name"]; !ok {
+		t.Fatal("secret schema omits name")
+	}
+	if _, ok := secrets.Items.Properties["sourcePath"]; ok {
+		t.Fatal("secret schema must not persist host source paths")
+	}
+}
+
+func TestJSONSchemaDescribesAdmissionPolicyPath(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(JSONSchema()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.Properties["options"], &options); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := options.Properties["admissionPolicyPath"]; !ok {
+		t.Fatal("run configuration schema does not describe admissionPolicyPath")
 	}
 }

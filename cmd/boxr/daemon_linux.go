@@ -105,8 +105,14 @@ func runDaemon(args []string, stdout, stderr io.Writer) int {
 		}
 	}()
 
+	apiHandler := engineapi.New(version)
+	defer func() {
+		if err := apiHandler.Close(); err != nil {
+			fmt.Fprintf(stderr, "boxr daemon: close secret descriptor cache: %v\n", err)
+		}
+	}()
 	server := &http.Server{
-		Handler:           engineapi.New(version),
+		Handler:           apiHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

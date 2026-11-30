@@ -28,18 +28,35 @@ import (
 const maxExecEnvironmentBytes = 1 << 20
 
 type execHelperConfig struct {
-	RootFS           bool     `json:"rootFS"`
-	User             string   `json:"user,omitempty"`
-	UserNamespace    bool     `json:"userNamespace,omitempty"`
-	Workdir          string   `json:"workdir,omitempty"`
-	Command          []string `json:"command"`
-	DropCapabilities []string `json:"dropCapabilities,omitempty"`
-	NoNewPrivileges  bool     `json:"noNewPrivileges,omitempty"`
-	SeccompProfile   string   `json:"seccompProfile,omitempty"`
+	RootFS                bool                     `json:"rootFS"`
+	ReadOnlyRootFS        bool                     `json:"readOnlyRootfs,omitempty"`
+	Landlock              bool                     `json:"landlock,omitempty"`
+	LandlockWritablePaths []string                 `json:"landlockWritablePaths,omitempty"`
+	User                  string                   `json:"user,omitempty"`
+	UserNamespace         bool                     `json:"userNamespace,omitempty"`
+	Workdir               string                   `json:"workdir,omitempty"`
+	Command               []string                 `json:"command"`
+	DropCapabilities      []string                 `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges       bool                     `json:"noNewPrivileges,omitempty"`
+	SeccompProfile        string                   `json:"seccompProfile,omitempty"`
+	SeccompPolicy         *container.SeccompPolicy `json:"seccompPolicy,omitempty"`
 }
 
 // runExec starts a command in an existing container. The launcher joins the
 // target cgroup before nsenter forks, so all descendants inherit its limits.
+func execLandlockWritablePathTargets(options container.Options) []string {
+	paths := make([]string, 0, len(options.BindMounts)+len(options.TmpfsMounts))
+	for _, mount := range options.BindMounts {
+		if !mount.ReadOnly {
+			paths = append(paths, mount.Target)
+		}
+	}
+	for _, mount := range options.TmpfsMounts {
+		paths = append(paths, mount.Target)
+	}
+	return paths
+}
+
 func runExec(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("exec", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -49,6 +66,8 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&user, "user", "", "run as USER[:GROUP] inside the container")
 	flags.StringVar(&workdir, "workdir", "", "working directory inside the container")
 	flags.StringVar(&workdir, "w", "", "alias for --workdir")
+	var admissionPolicyPath string
+	flags.StringVar(&admissionPolicyPath, "admission-policy", "", "apply a host pre-exec admission policy to this exec process")
 	flags.BoolVar(&interactive, "interactive", false, "keep standard input open")
 	flags.BoolVar(&interactive, "i", false, "alias for --interactive")
 	flags.BoolVar(&tty, "tty", false, "allocate a pseudo-terminal")
@@ -57,7 +76,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	flags.Var(&env, "e", "alias for --env (repeatable)")
 	flags.Var(&envFiles, "env-file", "load environment assignments from a file (repeatable)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: boxr exec [-i] [-t] [--user USER[:GROUP]] [--workdir PATH] [--env KEY=VALUE] [--env-file PATH] CONTAINER COMMAND [ARG...]")
+		fmt.Fprintln(stderr, "Usage: boxr exec [-i] [-t] [--user USER[:GROUP]] [--workdir PATH] [--admission-policy POLICY.json] [--env KEY=VALUE] [--env-file PATH] CONTAINER COMMAND [ARG...]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(expandExecShortFlags(args)); err != nil {
@@ -213,15 +232,32 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	if user == "" {
 		user = record.Options.User
 	}
+	execOptions := record.Options
+	execOptions.User = user
+	if admissionPolicyPath != "" {
+		execOptions.AdmissionPolicyPath = admissionPolicyPath
+	}
+	if err := execOptions.Validate(); err != nil {
+		fmt.Fprintf(stderr, "boxr exec: invalid container execution options: %v\n", err)
+		return 2
+	}
+	if _, err := evaluateContainerAdmission(execOptions, record.Labels["io.boxr.image"]); err != nil {
+		fmt.Fprintf(stderr, "boxr exec: %v\n", err)
+		return 1
+	}
 	helperConfig := execHelperConfig{
-		RootFS:           record.Options.RootFS != "",
-		User:             user,
-		UserNamespace:    record.Options.UserNamespace,
-		Workdir:          workdir,
-		Command:          command,
-		DropCapabilities: append([]string(nil), record.Options.DropCapabilities...),
-		NoNewPrivileges:  record.Options.NoNewPrivileges,
-		SeccompProfile:   record.Options.SeccompProfile,
+		RootFS:                record.Options.RootFS != "",
+		ReadOnlyRootFS:        record.Options.ReadOnlyRootFS,
+		Landlock:              record.Options.Landlock,
+		LandlockWritablePaths: execLandlockWritablePathTargets(record.Options),
+		User:                  user,
+		UserNamespace:         record.Options.UserNamespace,
+		Workdir:               workdir,
+		Command:               command,
+		DropCapabilities:      append([]string(nil), record.Options.DropCapabilities...),
+		NoNewPrivileges:       record.Options.NoNewPrivileges,
+		SeccompProfile:        record.Options.SeccompProfile,
+		SeccompPolicy:         record.Options.SeccompPolicy,
 	}
 	if helperConfig.RootFS && helperConfig.Workdir == "" {
 		helperConfig.Workdir = record.Options.Workdir
@@ -278,6 +314,7 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	}
 	launcherArgs = append(launcherArgs, nsenterArgs[1:]...)
 	launcher := exec.Command(executable, launcherArgs...)
+	launcher.Env = execLauncherEnvironment(os.Environ())
 	launcher.ExtraFiles = extraFiles
 	var terminalCleanup func()
 	if tty {
@@ -364,6 +401,18 @@ func runExec(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "boxr exec: launcher failed: %v\n", waitErr)
 	return 125
+}
+
+func execLauncherEnvironment(inherited []string) []string {
+	environment := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && name == "BOXR_ADMISSION_POLICY" {
+			continue
+		}
+		environment = append(environment, entry)
+	}
+	return environment
 }
 
 func expandExecShortFlags(args []string) []string {
@@ -562,6 +611,10 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "boxr exec: helper command is missing")
 		return 125
 	}
+	if helperConfig.Landlock && (!helperConfig.RootFS || !helperConfig.ReadOnlyRootFS) {
+		fmt.Fprintln(stderr, "boxr exec: invalid Landlock helper configuration")
+		return 125
+	}
 	for _, argument := range helperConfig.Command {
 		if argument == "" || strings.ContainsRune(argument, '\x00') {
 			fmt.Fprintln(stderr, "boxr exec: helper command contains an invalid argument")
@@ -629,9 +682,12 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 	}
 
 	security := container.Options{
+		ReadOnlyRootFS:   helperConfig.ReadOnlyRootFS,
+		Landlock:         helperConfig.Landlock,
 		DropCapabilities: helperConfig.DropCapabilities,
 		NoNewPrivileges:  helperConfig.NoNewPrivileges,
 		SeccompProfile:   helperConfig.SeccompProfile,
+		SeccompPolicy:    helperConfig.SeccompPolicy,
 	}
 	runtime.LockOSThread()
 	if err := container.ValidateUserSpecForNamespace(helperConfig.User, helperConfig.UserNamespace); err != nil {
@@ -658,7 +714,7 @@ func runExecChild(args []string, stdout, stderr io.Writer) int {
 			return 125
 		}
 	}
-	if err := container.ApplyExecRestrictions(security); err != nil {
+	if err := container.ApplyExecRestrictionsWithLandlockPaths(security, helperConfig.LandlockWritablePaths); err != nil {
 		fmt.Fprintf(stderr, "boxr exec: apply container security restrictions: %v\n", err)
 		return 125
 	}

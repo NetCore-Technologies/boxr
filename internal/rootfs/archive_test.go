@@ -174,6 +174,75 @@ func TestPackRejectsDestinationInsideRootfs(t *testing.T) {
 	}
 }
 
+func TestPackRejectsDestinationThroughSymlinkedPaths(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	rootAlias := filepath.Join(parent, "root-alias")
+	if err := os.Symlink(root, rootAlias); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		source      string
+		destination string
+	}{
+		{
+			name:        "destination parent resolves into rootfs",
+			source:      root,
+			destination: filepath.Join(rootAlias, "through-destination-link.tar.gz"),
+		},
+		{
+			name:        "source resolves into destination tree",
+			source:      rootAlias,
+			destination: filepath.Join(root, "through-source-link.tar.gz"),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := PackTarGz(test.source, test.destination); err == nil {
+				t.Fatal("archive destination resolving inside the rootfs was accepted")
+			}
+			archivePath := filepath.Join(root, filepath.Base(test.destination))
+			if _, err := os.Lstat(archivePath); !os.IsNotExist(err) {
+				t.Fatalf("rejected archive destination was created inside the rootfs: %v", err)
+			}
+		})
+	}
+}
+
+func FuzzCleanArchiveName(f *testing.F) {
+	for _, seed := range []string{
+		"etc/passwd", "usr/bin/tool", "./etc/os-release", ".", "./",
+		"", "/", "/etc/passwd", "../escape", "etc/../../host",
+		"nested/../escape", "a//b", "a:b", "a\\b", "nul\x00byte",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		clean, err := cleanArchiveName(name)
+		if err != nil {
+			return
+		}
+		if clean == "" || clean == "." || !filepath.IsLocal(filepath.FromSlash(clean)) {
+			t.Fatalf("accepted archive path is not a local file: input=%q clean=%q", name, clean)
+		}
+		if filepath.ToSlash(filepath.Clean(filepath.FromSlash(clean))) != clean {
+			t.Fatalf("accepted archive path is not canonical: input=%q clean=%q", name, clean)
+		}
+		for _, component := range strings.Split(clean, "/") {
+			if component == "" || component == "." || component == ".." || strings.ContainsAny(component, ":\\\x00") {
+				t.Fatalf("accepted archive path has unsafe component: input=%q clean=%q component=%q", name, clean, component)
+			}
+		}
+	})
+}
+
 type tarEntry struct {
 	name string
 	kind byte

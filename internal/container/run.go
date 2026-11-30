@@ -3,7 +3,6 @@
 package container
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +28,21 @@ func Run(command string, args []string, options Options) error {
 	return RunWithHooks(command, args, options, Hooks{})
 }
 
+const maxRuntimeOptionsBytes = 1 << 20
+
 func childProcessEnvironment(options Options, inherited []string) []string {
+	// BOXR_ADMISSION_POLICY is a host-side control plane setting. Do not
+	// propagate it to the workload unless the caller explicitly supplies an
+	// Options.Env entry with that name.
+	filteredInherited := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && name == "BOXR_ADMISSION_POLICY" {
+			continue
+		}
+		filteredInherited = append(filteredInherited, entry)
+	}
+	inherited = filteredInherited
 	if options.ClearEnv {
 		defaults := []string{
 			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -41,22 +54,104 @@ func childProcessEnvironment(options Options, inherited []string) []string {
 	if len(options.Env) > 0 {
 		return mergeEnvironment(inherited, options.Env)
 	}
-	return nil
+	return append([]string(nil), inherited...)
+}
+
+// helperProcessEnvironment keeps user-supplied runtime variables out of the
+// namespace helper. Only PATH is copied from Options.Env because Init may need
+// it to resolve a command in the configured rootfs. All other overrides are
+// applied only to the eventual workload environment.
+func helperProcessEnvironment(options Options, inherited []string) []string {
+	environment := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && name == "BOXR_ADMISSION_POLICY" {
+			continue
+		}
+		environment = append(environment, entry)
+	}
+	if options.ClearEnv {
+		environment = []string{
+			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"HOME=/root",
+			"LANG=C.UTF-8",
+		}
+	}
+	for _, value := range options.Env {
+		name, _, ok := strings.Cut(value, "=")
+		if ok && name == "PATH" {
+			environment = mergeEnvironment(environment, []string{value})
+		}
+	}
+	return environment
+}
+
+func readRuntimeOptions(input io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(input, maxRuntimeOptionsBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read runtime options: %w", err)
+	}
+	if len(data) > maxRuntimeOptionsBytes {
+		return nil, fmt.Errorf("runtime options exceed the %d-byte limit", maxRuntimeOptionsBytes)
+	}
+	return data, nil
 }
 
 // RunWithHooks is Run with host-side lifecycle callbacks for state tracking.
 func RunWithHooks(command string, args []string, options Options, hooks Hooks) error {
+	return RunWithSecrets(command, args, options, nil, hooks)
+}
+
+// RunWithSecrets starts a workload and passes selected secret files as sealed
+// memfd descriptors. Secret source paths and bytes are never serialized into
+// Options, helper argv, or the helper's environment.
+func RunWithSecrets(command string, args []string, options Options, sources []SecretSource, hooks Hooks) error {
+	secretFiles, err := openSecretSources(options.SecretMounts, sources)
+	if err != nil {
+		return fmt.Errorf("prepare container secrets: %w", err)
+	}
+	return runWithSecretFiles(command, args, options, secretFiles, hooks, true)
+}
+
+// RunWithSealedSecrets starts a workload using already-snapshotted secret
+// memfds. The caller retains ownership and must close these descriptors after
+// the entire start/restart lifecycle has completed. This allows the detached
+// supervisor to reuse the same sealed snapshots on each restart attempt.
+func RunWithSealedSecrets(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks) error {
+	if err := ValidateSealedSecretFiles(options.SecretMounts, secretFiles); err != nil {
+		return fmt.Errorf("validate inherited container secrets: %w", err)
+	}
+	return runWithSecretFiles(command, args, options, secretFiles, hooks, false)
+}
+
+func runWithSecretFiles(command string, args []string, options Options, secretFiles []*os.File, hooks Hooks, closeFiles bool) error {
+	closeSecretFiles := func() {
+		if !closeFiles {
+			return
+		}
+		for _, file := range secretFiles {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
+		secretFiles = nil
+	}
 	if command == "" {
+		closeSecretFiles()
 		return fmt.Errorf("command cannot be empty")
 	}
 
 	executable, err := os.Executable()
 	if err != nil {
+		closeSecretFiles()
 		return fmt.Errorf("locate boxr executable: %w", err)
 	}
 	if err := options.Validate(); err != nil {
+		closeSecretFiles()
 		return fmt.Errorf("invalid container options: %w", err)
 	}
+	defer closeSecretFiles()
+
 	var overlayLock *os.File
 	if options.OverlayDir != "" {
 		overlayLock, err = acquireOverlayLock(options.OverlayDir)
@@ -76,6 +171,12 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	if err != nil {
 		return fmt.Errorf("create runtime synchronization pipe: %w", err)
 	}
+	optionsReader, optionsWriter, err := os.Pipe()
+	if err != nil {
+		_ = readyReader.Close()
+		_ = readyWriter.Close()
+		return fmt.Errorf("create private runtime options pipe: %w", err)
+	}
 
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2)
@@ -84,13 +185,24 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 	if err != nil {
 		_ = readyReader.Close()
 		_ = readyWriter.Close()
+		_ = optionsReader.Close()
+		_ = optionsWriter.Close()
 		return fmt.Errorf("encode runtime options: %w", err)
 	}
-	helperArgs := []string{"__boxr-init", base64.RawURLEncoding.EncodeToString(encodedOptions), resolvedCommand}
+	if len(encodedOptions) > maxRuntimeOptionsBytes {
+		_ = readyReader.Close()
+		_ = readyWriter.Close()
+		_ = optionsReader.Close()
+		_ = optionsWriter.Close()
+		return fmt.Errorf("runtime options exceed the %d-byte limit", maxRuntimeOptionsBytes)
+	}
+	// Runtime options travel through an anonymous inherited pipe, not argv.
+	// The helper's fd 3 remains the startup barrier and fd 4 carries the JSON.
+	helperArgs := []string{"__boxr-init", resolvedCommand}
 	helperArgs = append(helperArgs, args...)
 	cmd := exec.Command(executable, helperArgs...)
-	cmd.ExtraFiles = []*os.File{readyReader}
-	cmd.Env = childProcessEnvironment(options, os.Environ())
+	cmd.ExtraFiles = append([]*os.File{readyReader, optionsReader}, secretFiles...)
+	cmd.Env = helperProcessEnvironment(options, os.Environ())
 	cloneFlags := uintptr(syscall.CLONE_NEWPID | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC)
 	if options.NetworkMode == "none" || options.NetworkMode == "bridge" {
 		cloneFlags |= syscall.CLONE_NEWNET
@@ -109,6 +221,8 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 		if err != nil {
 			_ = readyReader.Close()
 			_ = readyWriter.Close()
+			_ = optionsReader.Close()
+			_ = optionsWriter.Close()
 			return fmt.Errorf("start isolated process with controlling PTY (root or appropriate namespace capabilities are required): %w", err)
 		}
 		output := hooks.Stdout
@@ -143,6 +257,8 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 			if err := hooks.OnTTYReady(resize); err != nil {
 				_ = readyReader.Close()
 				_ = readyWriter.Close()
+				_ = optionsReader.Close()
+				_ = optionsWriter.Close()
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 				_ = finishRuntimePTY(terminal, terminalOutputDone)
@@ -170,10 +286,27 @@ func RunWithHooks(command string, args []string, options Options, hooks Hooks) e
 		if err := cmd.Start(); err != nil {
 			_ = readyReader.Close()
 			_ = readyWriter.Close()
+			_ = optionsReader.Close()
+			_ = optionsWriter.Close()
 			return fmt.Errorf("start isolated process (root or appropriate namespace capabilities are required): %w", err)
 		}
 	}
 	_ = readyReader.Close()
+	_ = optionsReader.Close()
+	// The helper now owns independent copies of these descriptors.
+	closeSecretFiles()
+	optionsWritten, writeErr := optionsWriter.Write(encodedOptions)
+	closeOptionsErr := optionsWriter.Close()
+	if optionsWritten != len(encodedOptions) && writeErr == nil {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr != nil || closeOptionsErr != nil {
+		_ = readyWriter.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = finishRuntimePTY(terminal, terminalOutputDone)
+		return fmt.Errorf("send private runtime options to helper: %w", errors.Join(writeErr, closeOptionsErr))
+	}
 	if options.UserNamespace {
 		if err := configureUserNamespace(cmd.Process.Pid); err != nil {
 			_ = readyWriter.Close()
@@ -310,12 +443,17 @@ func finishRuntimePTY(terminal *os.File, outputDone <-chan error) error {
 // Init is the hidden PID-1 entrypoint used by Run. It is exported only because
 // the CLI entrypoint and runtime live in separate Go packages.
 func Init(args []string) error {
-	if len(args) < 2 {
+	if len(args) < 1 {
 		return fmt.Errorf("invalid internal init arguments")
 	}
-	encoded, err := base64.RawURLEncoding.DecodeString(args[0])
-	if err != nil {
-		return fmt.Errorf("decode runtime options: %w", err)
+	optionsPipe := os.NewFile(4, "boxr-options")
+	if optionsPipe == nil {
+		return fmt.Errorf("runtime options pipe is unavailable")
+	}
+	encoded, readErr := readRuntimeOptions(optionsPipe)
+	closeErr := optionsPipe.Close()
+	if readErr != nil || closeErr != nil {
+		return fmt.Errorf("receive private runtime options: %w", errors.Join(readErr, closeErr))
 	}
 	var options Options
 	if err := json.Unmarshal(encoded, &options); err != nil {
@@ -324,6 +462,11 @@ func Init(args []string) error {
 	if err := options.Validate(); err != nil {
 		return fmt.Errorf("invalid runtime options: %w", err)
 	}
+	secretPayloads, err := readInheritedSecrets(options.SecretMounts)
+	if err != nil {
+		return fmt.Errorf("receive sealed workload secrets: %w", err)
+	}
+	defer wipeSecretPayloads(secretPayloads)
 	ready := os.NewFile(uintptr(3), "boxr-ready")
 	if ready == nil {
 		return fmt.Errorf("startup synchronization pipe is unavailable")
@@ -341,6 +484,20 @@ func Init(args []string) error {
 		return fmt.Errorf("received invalid startup signal")
 	}
 
+	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges ||
+		options.SeccompProfile != "" || options.Landlock || options.AppArmorProfile != "" || options.SELinuxLabel != "" {
+		// Credential, capability, seccomp and LSM exec-attribute operations
+		// are per-thread. Keep one OS thread through the workload fork/exec.
+		runtime.LockOSThread()
+	}
+	// Set pending LSM exec attributes while still outside the chroot and before
+	// no_new_privs, capability drops, Landlock or seccomp can restrict procfs
+	// access. The next forked workload inherits the pending attributes and the
+	// kernel validates the transition at its execve boundary.
+	if err := applyLSMExecLabels(options); err != nil {
+		return fmt.Errorf("configure workload LSM transition: %w", err)
+	}
+
 	if options.Hostname != "" {
 		if err := syscall.Sethostname([]byte(options.Hostname)); err != nil {
 			return fmt.Errorf("set container hostname: %w", err)
@@ -355,6 +512,9 @@ func Init(args []string) error {
 		if err := setupRootFS(options); err != nil {
 			return err
 		}
+		if err := writeSecretFiles(secretPayloads, options.User); err != nil {
+			return fmt.Errorf("install workload secrets: %w", err)
+		}
 	} else if options.Workdir != "" {
 		if err := os.Chdir(options.Workdir); err != nil {
 			return fmt.Errorf("change container working directory to %q: %w", options.Workdir, err)
@@ -364,11 +524,6 @@ func Init(args []string) error {
 		if err := bringLoopbackUp(); err != nil {
 			return fmt.Errorf("configure loopback in private network namespace: %w", err)
 		}
-	}
-	if options.User != "" || len(options.DropCapabilities) > 0 || options.NoNewPrivileges || options.SeccompProfile != "" {
-		// Linux credential, capability and seccomp syscalls apply to the
-		// calling thread. Keep the init goroutine on that thread through exec.
-		runtime.LockOSThread()
 	}
 	var finishUserSwitch func() error
 	preserveSetUID := false
@@ -395,17 +550,29 @@ func Init(args []string) error {
 			return fmt.Errorf("switch to container user %q: %w", options.User, err)
 		}
 	}
-	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" {
+	if preserveSetUID && len(options.DropCapabilities) > 0 {
+		// CAP_SETUID was retained only to complete setgroups/setgid/setuid.
+		// Remove it again before NNP, seccomp and the workload fork.
+		if err := dropLinuxCapabilitySets(options.DropCapabilities); err != nil {
+			return fmt.Errorf("finalize capability drop after user switch: %w", err)
+		}
+	}
+	if options.NoNewPrivileges || len(options.DropCapabilities) > 0 || options.SeccompProfile != "" || options.Landlock {
 		if err := setNoNewPrivileges(); err != nil {
 			return fmt.Errorf("set no-new-privileges: %w", err)
 		}
 	}
+	if options.Landlock {
+		if err := applyLandlockReadOnlyRootFS(options); err != nil {
+			return fmt.Errorf("apply Landlock read-only rootfs policy: %w", err)
+		}
+	}
 	if options.SeccompProfile != "" {
-		if err := applySeccompProfile(options.SeccompProfile); err != nil {
+		if err := applySeccompOptions(options); err != nil {
 			return fmt.Errorf("apply seccomp profile %q: %w", options.SeccompProfile, err)
 		}
 	}
-	commandArgs := args[1:]
+	commandArgs := args
 	if options.RootFS != "" {
 		resolved, err := exec.LookPath(commandArgs[0])
 		if err != nil {
@@ -413,7 +580,7 @@ func Init(args []string) error {
 		}
 		commandArgs[0] = resolved
 	}
-	return runAsInit(commandArgs, signals)
+	return runAsInitWithEnv(commandArgs, signals, childProcessEnvironment(options, os.Environ()))
 }
 
 func setupRootFS(options Options) error {
@@ -447,6 +614,12 @@ func setupRootFS(options Options) error {
 		if err != nil {
 			return fmt.Errorf("prepare bind target %q: %w", mount.Target, err)
 		}
+		if mount.IDMapped {
+			if err := mountIDMappedBind(source, target, mount.ReadOnly); err != nil {
+				return fmt.Errorf("idmap bind mount %s at %s: %w", source, target, err)
+			}
+			continue
+		}
 		if err := syscall.Mount(source, target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 			return fmt.Errorf("bind mount %s at %s: %w", source, target, err)
 		}
@@ -467,6 +640,11 @@ func setupRootFS(options Options) error {
 		}
 		if err := syscall.Mount("tmpfs", target, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, data); err != nil {
 			return fmt.Errorf("mount tmpfs at %s: %w", target, err)
+		}
+	}
+	if len(options.SecretMounts) > 0 {
+		if err := mountSecretTmpfs(root); err != nil {
+			return err
 		}
 	}
 	if options.MountProc {
@@ -613,21 +791,23 @@ func ensureOverlayDirectory(path string) error {
 	return nil
 }
 
-// configureUserNamespace maps the invoking host UID/GID to root inside the
-// newly-created user namespace. The helper is blocked on its startup pipe until
-// these files have been written successfully.
+// configureUserNamespace maps the invoking account to container root and
+// adds every non-overlapping subordinate ID range granted by /etc/subuid and
+// /etc/subgid. The child remains blocked until both maps are installed.
 func configureUserNamespace(pid int) error {
-	uid := os.Getuid()
-	gid := os.Getgid()
-	proc := "/proc/" + strconv.Itoa(pid)
+	uidMappings, gidMappings, err := resolveUserNamespaceMappings()
+	if err != nil {
+		return err
+	}
+	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	if err := os.WriteFile(filepath.Join(proc, "setgroups"), []byte("deny"), 0600); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("write setgroups: %w", err)
+		return fmt.Errorf("deny setgroups in user namespace: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "uid_map"), []byte(fmt.Sprintf("0 %d 1\n", uid)), 0600); err != nil {
-		return fmt.Errorf("write uid_map: %w", err)
+	if err := installUserNamespaceIDMap(pid, "uid_map", "newuidmap", uidMappings); err != nil {
+		return fmt.Errorf("install uid_map: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "gid_map"), []byte(fmt.Sprintf("0 %d 1\n", gid)), 0600); err != nil {
-		return fmt.Errorf("write gid_map: %w", err)
+	if err := installUserNamespaceIDMap(pid, "gid_map", "newgidmap", gidMappings); err != nil {
+		return fmt.Errorf("install gid_map: %w", err)
 	}
 	return nil
 }
@@ -635,6 +815,8 @@ func configureUserNamespace(pid int) error {
 const (
 	prSetNoNewPrivileges = 38
 	prCapBsetDrop        = 24
+	prCapAmbient         = 47
+	prCapAmbientClearAll = 4
 	capabilityVersion3   = 0x20080522
 )
 
@@ -665,7 +847,16 @@ func dropLinuxCapabilitiesPreservingSetUID(values []string) error {
 }
 
 func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error {
-	numbers, _ := normalizedCapabilities(values)
+	numbers, err := requestedCapabilityNumbers(values)
+	if err != nil {
+		return err
+	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	if err := clearAmbientCapabilities(); err != nil {
+		return fmt.Errorf("clear ambient capabilities before dropping capabilities: %w", err)
+	}
 	// Drop the bounding set while CAP_SETPCAP is still present in the effective set.
 	for _, number := range numbers {
 		_, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prCapBsetDrop, uintptr(number), 0)
@@ -673,13 +864,52 @@ func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error
 			return fmt.Errorf("drop capability %d from bounding set: %w", number, errno)
 		}
 	}
+	return applyLinuxCapabilitySetDrop(values, numbers, preserveSetUID)
+}
+
+// dropLinuxCapabilitySets reapplies a capability-set drop without changing the
+// bounding set. It is used after a temporary CAP_SETUID privilege transition,
+// so the preserved bit cannot leak into the workload.
+func dropLinuxCapabilitySets(values []string) error {
+	numbers, err := requestedCapabilityNumbers(values)
+	if err != nil {
+		return err
+	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	if err := clearAmbientCapabilities(); err != nil {
+		return fmt.Errorf("clear ambient capabilities: %w", err)
+	}
+	return applyLinuxCapabilitySetDrop(values, numbers, false)
+}
+
+func clearAmbientCapabilities() error {
+	_, _, errno := syscall.RawSyscall6(
+		syscall.SYS_PRCTL,
+		prCapAmbient,
+		prCapAmbientClearAll,
+		0, 0, 0, 0,
+	)
+	// Ambient capabilities were introduced in Linux 4.3. EINVAL/ENOSYS
+	// means this kernel has no ambient set to clear.
+	if errno == syscall.EINVAL || errno == syscall.ENOSYS {
+		return nil
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func applyLinuxCapabilitySetDrop(values []string, numbers []int, preserveSetUID bool) error {
 	header := capabilityHeader{Version: capabilityVersion3}
 	var data [2]capabilityData
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_CAPGET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
 		return fmt.Errorf("read process capabilities: %w", errno)
 	}
 	for _, number := range numbers {
-		if preserveSetUID && number == 7 { // CAP_SETUID
+		if preserveSetUID && number == 7 { // CAP_SETUID is temporary until the UID switch completes.
 			continue
 		}
 		word, bit := number/32, uint(number%32)
@@ -690,6 +920,17 @@ func dropLinuxCapabilitiesWithSetUID(values []string, preserveSetUID bool) error
 	}
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
 		return fmt.Errorf("apply capability set: %w", errno)
+	}
+
+	// A successful CAPSET is not sufficient evidence: audit the kernel's
+	// resulting process and bounding sets and fail closed if any requested
+	// capability remains available.
+	state, err := readLinuxCapabilityState()
+	if err != nil {
+		return fmt.Errorf("audit capability drop result: %w", err)
+	}
+	if err := verifyDroppedCapabilityState(state, values, preserveSetUID); err != nil {
+		return fmt.Errorf("capability drop postcondition failed: %w", err)
 	}
 	return nil
 }
@@ -720,11 +961,15 @@ func bringLoopbackUp() error {
 // child. It forwards signals and reaps exited children, avoiding the special
 // signal semantics and zombie accumulation of executing the workload as PID 1.
 func runAsInit(commandArgs []string, signals <-chan os.Signal) error {
+	return runAsInitWithEnv(commandArgs, signals, os.Environ())
+}
+
+func runAsInitWithEnv(commandArgs []string, signals <-chan os.Signal, environment []string) error {
 	if len(commandArgs) == 0 {
 		return fmt.Errorf("workload command is missing")
 	}
 	pid, err := syscall.ForkExec(commandArgs[0], commandArgs, &syscall.ProcAttr{
-		Env:   os.Environ(),
+		Env:   environment,
 		Files: []uintptr{os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd()},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	})

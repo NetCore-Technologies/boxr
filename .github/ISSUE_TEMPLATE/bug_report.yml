@@ -1,0 +1,75 @@
+name: Bug report
+description: Report a reproducible defect in Boxr.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Do not include passwords, access tokens, private registry credentials, private image contents or unredacted environment dumps.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the defect and its impact.
+      placeholder: A concise description of the observed behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact Boxr commands or API requests, using safe placeholder values for secrets.
+      placeholder: |
+        1. Run ...
+        2. Inspect ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: input
+    id: boxr-version
+    attributes:
+      label: Boxr version
+      description: Include the version and commit if available.
+    validations:
+      required: true
+  - type: input
+    id: go-version
+    attributes:
+      label: Go version
+      description: Output of go version, if running from source.
+    validations:
+      required: false
+  - type: input
+    id: platform
+    attributes:
+      label: Host platform
+      description: OS, version, architecture and kernel version where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics
+      description: Paste the smallest useful redacted error or log excerpt. Remove secrets, tokens, personal data and private paths.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed credentials, tokens and other sensitive data from this report.
+          required: true
+        - label: I can reproduce this issue, or I explained why it is intermittent.
+          required: true

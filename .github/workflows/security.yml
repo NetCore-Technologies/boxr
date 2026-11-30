@@ -6,7 +6,7 @@ name: Security
 
 on:
   push:
-    branches: [main]
+    branches: [main, latest/development]
   pull_request:
     branches: [main]
   schedule:

@@ -130,6 +130,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "admission":
+		return runAdmissionCommand(args[1:], stdout, stderr)
 	case "support-bundle":
 		return runSupportBundle(args[1:], stdout, stderr)
 	case "rootfs":
@@ -363,11 +365,11 @@ func normalizeRunImageArgument(args []string) []string {
 
 func createFlagTakesValue(name string) bool {
 	switch name {
-	case "--config", "--image", "--name", "--restart", "--restart-max-retries", "--restart-delay",
+	case "--config", "--image", "--name", "--user", "--restart", "--restart-max-retries", "--restart-delay",
 		"--hostname", "--memory", "--memory-high", "--memory-low", "--memory-min", "--memory-swap",
 		"--cpus", "--cpu-weight", "--io-weight", "--pids-limit", "--workdir", "--rootfs",
 		"--overlay-dir", "--mount", "--volume", "--tmpfs", "--network", "--network-name",
-		"--publish", "--seccomp-profile", "--security-profile", "--resource-profile", "--cap-drop",
+		"--publish", "--seccomp-profile", "--seccomp-policy-file", "--security-profile", "--admission-policy", "--resource-profile", "--cap-drop",
 		"--env", "--env-file", "--label":
 		return true
 	default:
@@ -399,19 +401,121 @@ func resolveImageCommand(imageEntrypoint, imageCommand []string, entrypointOverr
 	return command
 }
 
+func evaluateContainerAdmission(options container.Options, imageReference string) (*container.AdmissionDecision, error) {
+	policyPath := options.AdmissionPolicyPath
+	if policyPath == "" {
+		policyPath = os.Getenv("BOXR_ADMISSION_POLICY")
+	}
+	if policyPath == "" {
+		return nil, nil
+	}
+	policy, _, err := container.LoadAdmissionPolicy(policyPath)
+	if err != nil {
+		return nil, fmt.Errorf("load admission policy: %w", err)
+	}
+	if imageReference == "" && options.Labels != nil {
+		imageReference = options.Labels["io.boxr.image"]
+	}
+	imageDigest := ""
+	if imageReference != "" {
+		image, err := imageStore.Inspect(imageReference)
+		if err != nil {
+			return nil, fmt.Errorf("resolve image identity for admission: %w", err)
+		}
+		imageDigest = image.Digest
+	}
+	decision := policy.Evaluate(container.AdmissionRequest{
+		ImageReference: imageReference,
+		ImageDigest:    imageDigest,
+		Options:        options,
+	})
+	if !decision.Allowed {
+		detail := decision.Reason
+		if decision.MatchedRule != "" {
+			detail += " (" + decision.MatchedRule + ")"
+		}
+		return &decision, fmt.Errorf("admission denied: %s", detail)
+	}
+	return &decision, nil
+}
+
+func runAdmissionCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "validate" {
+		fmt.Fprintln(stderr, "Usage: boxr admission validate POLICY.json")
+		return 2
+	}
+	policy, digest, err := container.LoadAdmissionPolicy(args[1])
+	if err != nil {
+		fmt.Fprintf(stderr, "boxr admission: %v\n", err)
+		return 1
+	}
+	return writeJSON(stdout, map[string]any{
+		"valid":         true,
+		"version":       policy.Version,
+		"defaultAction": policy.DefaultAction,
+		"rules":         len(policy.Rules),
+		"digest":        digest,
+	}, stderr, "boxr admission validate")
+}
+
+func loadSeccompPolicyFile(path string) (*container.SeccompPolicy, error) {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, '\x00') {
+		return nil, fmt.Errorf("policy file path is empty or contains a NUL byte")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect policy file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("policy file must be a regular non-symlink file")
+	}
+	if info.Size() <= 0 || info.Size() > container.MaxSeccompPolicyBytes {
+		return nil, fmt.Errorf("policy file must be between 1 and %d bytes", container.MaxSeccompPolicyBytes)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open policy file: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect opened policy file: %w", err)
+	}
+	currentInfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("recheck policy file path: %w", err)
+	}
+	if currentInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() ||
+		!os.SameFile(info, openedInfo) || !os.SameFile(currentInfo, openedInfo) {
+		return nil, fmt.Errorf("policy file changed or is not a regular non-symlink file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, container.MaxSeccompPolicyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read policy file: %w", err)
+	}
+	if len(data) > container.MaxSeccompPolicyBytes {
+		return nil, fmt.Errorf("policy file exceeds %d bytes", container.MaxSeccompPolicyBytes)
+	}
+	return container.DecodeSeccompPolicy(data)
+}
+
 func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) int {
 	var detached bool
 	var opts container.Options
+	var err error
 	var memory, memoryHigh, memoryLow, memoryMin, memorySwap string
 	var restartDelay time.Duration
 	var configPath string
+	var seccompPolicyFile string
 	var imageReference string
 	var configCommand []string
 	var configEntrypoint *[]string
 	var configClearImageCommand bool
 	var configEnv []string
-	var env, envFiles, capDrop, mounts, tmpfs, labels, volumes, publish envList
+	var env, envFiles, capDrop, mounts, tmpfs, labels, volumes, publish, secrets envList
 	var dryRun bool
+	var internalSecretFDs bool
+	internalSecretFDBase := 3
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "--config=") {
 			configPath = strings.TrimPrefix(arg, "--config=")
@@ -467,6 +571,8 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.SetOutput(stderr)
 	var existingID string
 	flags.StringVar(&existingID, "internal-existing-id", "", "internal Engine API existing container identity")
+	flags.BoolVar(&internalSecretFDs, "internal-secret-fds", false, "internal sealed secret descriptor handoff")
+	flags.IntVar(&internalSecretFDBase, "internal-secret-fd-base", 3, "internal inherited secret descriptor base")
 	flags.Usage = func() {
 		if createOnly {
 			fmt.Fprintln(stderr, "Usage: boxr create [options] IMAGE [COMMAND [ARG...]]")
@@ -503,22 +609,28 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	flags.StringVar(&opts.RootFS, "rootfs", opts.RootFS, "directory to use as the container root filesystem")
 	flags.StringVar(&opts.OverlayDir, "overlay-dir", opts.OverlayDir, "persistent OverlayFS upper/work storage (requires --rootfs)")
 	flags.BoolVar(&opts.ReadOnlyRootFS, "read-only-rootfs", opts.ReadOnlyRootFS, "remount the root filesystem read-only")
+	flags.BoolVar(&opts.Landlock, "landlock", opts.Landlock, "enforce a Landlock write policy (requires --rootfs --read-only-rootfs)")
 	flags.BoolVar(&opts.MountProc, "mount-proc", opts.MountProc, "mount a fresh proc filesystem inside rootfs")
-	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw] (repeatable; requires --rootfs)")
-	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw] (repeatable)")
+	flags.Var(&mounts, "mount", "bind mount SOURCE:TARGET[:ro|rw][:idmap] (idmap requires --userns; repeatable)")
+	flags.Var(&volumes, "volume", "mount a named volume as NAME:TARGET[:ro|rw][:idmap] (idmap requires --userns)")
 	flags.Var(&tmpfs, "tmpfs", "mount tmpfs at TARGET[:SIZE[:MODE]] (repeatable; requires --rootfs)")
 	flags.StringVar(&opts.NetworkMode, "network", opts.NetworkMode, "network namespace mode: host, none, or bridge")
 	flags.StringVar(&opts.NetworkName, "network-name", opts.NetworkName, "managed bridge network to join when --network=bridge")
 	flags.Var(&publish, "publish", "publish host port to a container port: [HOST_IP:]HOST_PORT:CONTAINER_PORT[/tcp|udp] (repeatable)")
 	flags.Var(&publish, "p", "alias for --publish (repeatable)")
-	flags.BoolVar(&opts.UserNamespace, "userns", opts.UserNamespace, "map the invoking UID/GID to root inside a private user namespace")
+	flags.BoolVar(&opts.UserNamespace, "userns", opts.UserNamespace, "enable a private user namespace with subordinate UID/GID ranges from /etc/subuid and /etc/subgid")
 	flags.BoolVar(&opts.NoNewPrivileges, "no-new-privileges", opts.NoNewPrivileges, "prevent execve from gaining additional privileges")
-	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "built-in syscall filter profile: baseline")
+	flags.StringVar(&opts.SeccompProfile, "seccomp-profile", opts.SeccompProfile, "syscall filter profile: baseline or custom")
+	flags.StringVar(&seccompPolicyFile, "seccomp-policy-file", "", "load a strict versioned JSON seccomp policy and select custom profile")
 	flags.StringVar(&opts.SecurityProfile, "security-profile", opts.SecurityProfile, "mandatory security preset: default, baseline, restricted, or untrusted")
+	flags.StringVar(&opts.AdmissionPolicyPath, "admission-policy", opts.AdmissionPolicyPath, "apply a strict host pre-exec admission policy JSON file")
+	flags.StringVar(&opts.AppArmorProfile, "apparmor-profile", opts.AppArmorProfile, "transition the workload into an already-loaded AppArmor profile at exec")
+	flags.StringVar(&opts.SELinuxLabel, "selinux-label", opts.SELinuxLabel, "set the workload SELinux execution context (USER:ROLE:TYPE:LEVEL)")
 	flags.StringVar(&opts.ResourceProfile, "resource-profile", opts.ResourceProfile, "resource defaults: default, micro, small, medium, or large")
 	flags.Var(&capDrop, "cap-drop", "drop a Linux capability by name or ALL (repeatable)")
 	flags.Var(&env, "env", "environment assignment (repeatable, KEY=VALUE)")
 	flags.Var(&envFiles, "env-file", "load KEY=VALUE entries from a file (repeatable)")
+	flags.Var(&secrets, "secret", "mount a private secret file at /run/secrets/NAME (repeatable NAME=ABSOLUTE_PATH)")
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -538,11 +650,29 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		fmt.Fprintln(stderr, "boxr create: internal existing-container mode is not available")
 		return 2
 	}
+	if createOnly && (len(secrets) > 0 || len(opts.SecretMounts) > 0) {
+		fmt.Fprintln(stderr, "boxr create: descriptor-backed secrets are supplied at run time; use boxr run --secret")
+		return 2
+	}
 	if createOnly && imageReference == "" {
 		fmt.Fprintln(stderr, "boxr create: an image is required (use boxr pull first, then pass IMAGE)")
 		flags.Usage()
 		return 2
 	}
+	if seccompPolicyFile != "" {
+		if opts.SeccompProfile != "" && opts.SeccompProfile != "custom" {
+			fmt.Fprintln(stderr, "boxr run: --seccomp-policy-file requires --seccomp-profile=custom")
+			return 2
+		}
+		policy, err := loadSeccompPolicyFile(seccompPolicyFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "boxr run: seccomp policy: %v\n", err)
+			return 2
+		}
+		opts.SeccompProfile = "custom"
+		opts.SeccompPolicy = policy
+	}
+
 	if existingID != "" {
 		if !detached || dryRun {
 			fmt.Fprintln(stderr, "boxr run: internal existing-ID mode requires --detach and cannot use --dry-run")
@@ -572,6 +702,26 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		opts.Labels = existingRecord.Labels
 		opts.Name = existingRecord.Name
 		imageReference = savedImage
+	}
+	var sealedSecretFiles []*os.File
+	if internalSecretFDs {
+		if !detached || dryRun || createOnly || existingID == "" {
+			fmt.Fprintln(stderr, "boxr run: inherited secret descriptors require an internal detached existing-container start")
+			return 2
+		}
+		sealedSecretFiles, openErr := container.OpenInheritedSecretFiles(opts.SecretMounts, internalSecretFDBase)
+		if openErr != nil {
+			fmt.Fprintf(stderr, "boxr run: inherited secret descriptors: %v\n", openErr)
+			return 2
+		}
+		defer func() {
+			for _, file := range sealedSecretFiles {
+				_ = file.Close()
+			}
+		}()
+	} else if internalSecretFDBase != 3 {
+		fmt.Fprintln(stderr, "boxr run: internal secret descriptor base requires --internal-secret-fds")
+		return 2
 	}
 	if restartDelay != 0 {
 		if restartDelay%time.Millisecond != 0 {
@@ -735,6 +885,52 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 			return 2
 		}
 	}
+	var secretSources []container.SecretSource
+	if internalSecretFDs {
+		if len(secrets) > 0 || len(opts.SecretMounts) == 0 {
+			fmt.Fprintln(stderr, "boxr run: inherited secret descriptors cannot be combined with --secret and require configured secret names")
+			return 2
+		}
+	} else {
+		secretSourceByName := make(map[string]container.SecretSource, len(secrets))
+		secretSourceOrder := make([]string, 0, len(secrets))
+		for _, entry := range secrets {
+			name, path, ok := strings.Cut(entry, "=")
+			if !ok || name == "" || path == "" {
+				fmt.Fprintf(stderr, "boxr run: invalid --secret %q (expected NAME=ABSOLUTE_PATH)\n", entry)
+				return 2
+			}
+			if _, exists := secretSourceByName[name]; exists {
+				fmt.Fprintf(stderr, "boxr run: secret %q was specified more than once\n", name)
+				return 2
+			}
+			secretSourceByName[name] = container.SecretSource{Name: name, Path: path}
+			secretSourceOrder = append(secretSourceOrder, name)
+		}
+		configuredSecretNames := make(map[string]struct{}, len(opts.SecretMounts))
+		for _, mount := range opts.SecretMounts {
+			configuredSecretNames[mount.Name] = struct{}{}
+		}
+		for _, name := range secretSourceOrder {
+			if _, exists := configuredSecretNames[name]; !exists {
+				opts.SecretMounts = append(opts.SecretMounts, container.SecretMount{Name: name})
+				configuredSecretNames[name] = struct{}{}
+			}
+		}
+		secretSources = make([]container.SecretSource, 0, len(opts.SecretMounts))
+		for _, mount := range opts.SecretMounts {
+			source, exists := secretSourceByName[mount.Name]
+			if !exists {
+				fmt.Fprintf(stderr, "boxr run: secret %q requires a matching --secret NAME=ABSOLUTE_PATH source\n", mount.Name)
+				return 2
+			}
+			secretSources = append(secretSources, source)
+		}
+		if len(secretSourceByName) != len(secretSources) {
+			fmt.Fprintln(stderr, "boxr run: secret source list does not match configured secret names")
+			return 2
+		}
+	}
 	fileEnv := make([]string, 0)
 	for _, path := range envFiles {
 		entries, err := readEnvFile(path)
@@ -784,6 +980,15 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		fmt.Fprintf(stderr, "boxr run: %v\n", err)
 		return 2
 	}
+	var admissionDecision *container.AdmissionDecision
+	if !createOnly {
+		decision, admissionErr := evaluateContainerAdmission(opts, imageReference)
+		if admissionErr != nil {
+			fmt.Fprintf(stderr, "boxr run: %v\n", admissionErr)
+			return 1
+		}
+		admissionDecision = decision
+	}
 	if opts.RestartPolicy != "" && opts.RestartPolicy != "no" &&
 		!detached && detachedReadyWriter == nil && !dryRun && !createOnly {
 		fmt.Fprintln(stderr, "boxr run: restart policies require --detach")
@@ -792,6 +997,16 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	if opts.RestartPolicy != "" && opts.RestartPolicy != "no" && opts.AutoRemove {
 		fmt.Fprintln(stderr, "boxr run: restart policies cannot be combined with --rm")
 		return 2
+	}
+	if createOnly && len(opts.SecretMounts) > 0 {
+		fmt.Fprintln(stderr, "boxr create: descriptor-backed secrets are supplied at run time; use boxr run --secret")
+		return 2
+	}
+	if len(secretSources) > 0 {
+		if err := container.ValidateSecretSources(opts.SecretMounts, secretSources); err != nil {
+			fmt.Fprintf(stderr, "boxr run: secret source validation: %v\n", err)
+			return 2
+		}
 	}
 	if createOnly {
 		// The record keeps runtime-only mount settings, while the private
@@ -802,14 +1017,14 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	if dryRun {
 		plan := buildRunPlan(commandArgs, opts)
 		plan.ImageReference = imageReference
+		plan.Admission = admissionDecision
 		return writeJSON(stdout, plan, stderr, "boxr run --dry-run")
 	}
 	if detached && detachedReadyWriter == nil {
-		return runDetachedContainer(args, stdout, stderr)
+		return runDetachedContainer(args, stdout, stderr, sealedSecretFiles)
 	}
 
 	var record state.Record
-	var err error
 	if existingID != "" {
 		record, err = state.Get(existingID)
 		if err == nil && record.Status != "created" && record.Status != "exited" && record.Status != "failed" {
@@ -830,6 +1045,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		savedOptions.Env = append([]string(nil), opts.Env...)
 		savedOptions.BindMounts = nil
 		savedOptions.ReadOnlyRootFS = false
+		savedOptions.Landlock = false
 		savedOptions.MountProc = false
 		savedOptions.TmpfsMounts = nil
 		savedOptions.OverlayDir = ""
@@ -869,6 +1085,15 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 	startedAny := false
 	var runErr error
 	for {
+		decision, admissionErr := evaluateContainerAdmission(opts, imageReference)
+		if admissionErr != nil {
+			runErr = admissionErr
+			break
+		}
+		admissionDecision = decision
+		runtimeOptions := opts
+		runtimeOptions.AdmissionPolicyPath = ""
+
 		var stdinReader io.Reader
 		var cleanupStdin func()
 		if opts.OpenStdin {
@@ -881,7 +1106,7 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 		var cleanupTTY func()
 		var healthCancel context.CancelFunc
 		var healthDone <-chan struct{}
-		runErr = container.RunWithHooks(commandArgs[0], commandArgs[1:], opts, container.Hooks{
+		runHooks := container.Hooks{
 			Stdin: stdinReader,
 			OnTTYReady: func(resize func(rows, columns uint16) error) error {
 				cleanupTTY, err = openEngineContainerTTYResizeBridge(record.ID, resize)
@@ -933,7 +1158,12 @@ func runContainerMode(args []string, stdout, stderr io.Writer, createOnly bool) 
 				}
 				return stateErr
 			},
-		})
+		}
+		if internalSecretFDs {
+			runErr = container.RunWithSealedSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, sealedSecretFiles, runHooks)
+		} else {
+			runErr = container.RunWithSecrets(commandArgs[0], commandArgs[1:], runtimeOptions, secretSources, runHooks)
+		}
 		if cleanupStdin != nil {
 			cleanupStdin()
 		}
@@ -1052,39 +1282,46 @@ func waitForContainerRestart(id string, delay time.Duration) bool {
 }
 
 type runPlan struct {
-	Mode                 string                  `json:"mode"`
-	Command              string                  `json:"command"`
-	ArgumentCount        int                     `json:"argumentCount"`
-	ContainerName        string                  `json:"containerName,omitempty"`
-	ImageReference       string                  `json:"imageReference,omitempty"`
-	WorkingDirectory     string                  `json:"workingDirectory,omitempty"`
-	RootFSConfigured     bool                    `json:"rootfsConfigured"`
-	OverlayConfigured    bool                    `json:"overlayConfigured"`
-	NetworkMode          string                  `json:"networkMode"`
-	NetworkName          string                  `json:"networkName,omitempty"`
-	PublishedPorts       []container.PortMapping `json:"publishedPorts,omitempty"`
-	RestartPolicy        string                  `json:"restartPolicy,omitempty"`
-	RestartMaxRetries    int                     `json:"restartMaxRetries,omitempty"`
-	RestartDelayMS       int                     `json:"restartDelayMs,omitempty"`
-	MemoryLimitBytes     int64                   `json:"memoryLimitBytes,omitempty"`
-	MemoryHighBytes      int64                   `json:"memoryHighBytes,omitempty"`
-	CPUs                 float64                 `json:"cpus,omitempty"`
-	CPUWeight            int                     `json:"cpuWeight,omitempty"`
-	IOWeight             int                     `json:"ioWeight,omitempty"`
-	PIDsLimit            int64                   `json:"pidsLimit,omitempty"`
-	BindMountCount       int                     `json:"bindMountCount"`
-	TmpfsMountCount      int                     `json:"tmpfsMountCount"`
-	EnvironmentKeys      []string                `json:"environmentKeys"`
-	EnvironmentValues    string                  `json:"environmentValues"`
-	LabelKeys            []string                `json:"labelKeys"`
-	LabelValues          string                  `json:"labelValues"`
-	DropCapabilityCount  int                     `json:"dropCapabilityCount"`
-	UserNamespace        bool                    `json:"userNamespace"`
-	NoNewPrivileges      bool                    `json:"noNewPrivileges"`
-	SeccompProfile       string                  `json:"seccompProfile,omitempty"`
-	SecurityProfile      string                  `json:"securityProfile,omitempty"`
-	ResourceProfile      string                  `json:"resourceProfile,omitempty"`
-	NoContainerStateMade bool                    `json:"noContainerStateCreated"`
+	Mode                   string                       `json:"mode"`
+	Command                string                       `json:"command"`
+	ArgumentCount          int                          `json:"argumentCount"`
+	ContainerName          string                       `json:"containerName,omitempty"`
+	ImageReference         string                       `json:"imageReference,omitempty"`
+	WorkingDirectory       string                       `json:"workingDirectory,omitempty"`
+	RootFSConfigured       bool                         `json:"rootfsConfigured"`
+	OverlayConfigured      bool                         `json:"overlayConfigured"`
+	Landlock               bool                         `json:"landlock"`
+	AppArmorProfile        string                       `json:"appArmorProfile,omitempty"`
+	SELinuxLabel           string                       `json:"selinuxLabel,omitempty"`
+	SecretCount            int                          `json:"secretCount,omitempty"`
+	SecretNames            []string                     `json:"secretNames,omitempty"`
+	NetworkMode            string                       `json:"networkMode"`
+	NetworkName            string                       `json:"networkName,omitempty"`
+	PublishedPorts         []container.PortMapping      `json:"publishedPorts,omitempty"`
+	RestartPolicy          string                       `json:"restartPolicy,omitempty"`
+	RestartMaxRetries      int                          `json:"restartMaxRetries,omitempty"`
+	RestartDelayMS         int                          `json:"restartDelayMs,omitempty"`
+	MemoryLimitBytes       int64                        `json:"memoryLimitBytes,omitempty"`
+	MemoryHighBytes        int64                        `json:"memoryHighBytes,omitempty"`
+	CPUs                   float64                      `json:"cpus,omitempty"`
+	CPUWeight              int                          `json:"cpuWeight,omitempty"`
+	IOWeight               int                          `json:"ioWeight,omitempty"`
+	PIDsLimit              int64                        `json:"pidsLimit,omitempty"`
+	BindMountCount         int                          `json:"bindMountCount"`
+	IDMappedBindMountCount int                          `json:"idMappedBindMountCount"`
+	TmpfsMountCount        int                          `json:"tmpfsMountCount"`
+	EnvironmentKeys        []string                     `json:"environmentKeys"`
+	EnvironmentValues      string                       `json:"environmentValues"`
+	LabelKeys              []string                     `json:"labelKeys"`
+	LabelValues            string                       `json:"labelValues"`
+	DropCapabilityCount    int                          `json:"dropCapabilityCount"`
+	UserNamespace          bool                         `json:"userNamespace"`
+	NoNewPrivileges        bool                         `json:"noNewPrivileges"`
+	SeccompProfile         string                       `json:"seccompProfile,omitempty"`
+	SecurityProfile        string                       `json:"securityProfile,omitempty"`
+	ResourceProfile        string                       `json:"resourceProfile,omitempty"`
+	Admission              *container.AdmissionDecision `json:"admission,omitempty"`
+	NoContainerStateMade   bool                         `json:"noContainerStateCreated"`
 }
 
 func restartPolicyName(value string) string {
@@ -1092,6 +1329,16 @@ func restartPolicyName(value string) string {
 		return "no"
 	}
 	return value
+}
+
+func countIDMappedBindMounts(mounts []container.BindMount) int {
+	count := 0
+	for _, mount := range mounts {
+		if mount.IDMapped {
+			count++
+		}
+	}
+	return count
 }
 
 func buildRunPlan(command []string, opts container.Options) runPlan {
@@ -1114,7 +1361,16 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 	sort.Strings(envKeys)
 	plan := runPlan{
 		Mode: "dry-run", Command: command[0], ArgumentCount: len(command) - 1,
-		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "",
+		ContainerName: opts.Name, WorkingDirectory: opts.Workdir, RootFSConfigured: opts.RootFS != "", OverlayConfigured: opts.OverlayDir != "", Landlock: opts.Landlock, AppArmorProfile: opts.AppArmorProfile, SELinuxLabel: opts.SELinuxLabel,
+		SecretCount: len(opts.SecretMounts),
+		SecretNames: func() []string {
+			names := make([]string, 0, len(opts.SecretMounts))
+			for _, secret := range opts.SecretMounts {
+				names = append(names, secret.Name)
+			}
+			sort.Strings(names)
+			return names
+		}(),
 		NetworkMode: func() string {
 			if opts.NetworkMode == "" {
 				return "host"
@@ -1123,7 +1379,8 @@ func buildRunPlan(command []string, opts container.Options) runPlan {
 		}(), NetworkName: opts.NetworkName, PublishedPorts: normalizePublishedPorts(opts.PublishedPorts), RestartPolicy: restartPolicyName(opts.RestartPolicy), RestartMaxRetries: opts.RestartMaxRetries, RestartDelayMS: opts.RestartDelayMS, MemoryLimitBytes: opts.MemoryLimitBytes,
 		MemoryHighBytes: opts.MemoryHighBytes, CPUs: opts.CPUs, CPUWeight: opts.CPUWeight,
 		IOWeight: opts.IOWeight, PIDsLimit: opts.PidsLimit, BindMountCount: len(opts.BindMounts),
-		TmpfsMountCount: len(opts.TmpfsMounts), EnvironmentKeys: envKeys, EnvironmentValues: "redacted",
+		IDMappedBindMountCount: countIDMappedBindMounts(opts.BindMounts),
+		TmpfsMountCount:        len(opts.TmpfsMounts), EnvironmentKeys: envKeys, EnvironmentValues: "redacted",
 		LabelKeys: labelKeys, LabelValues: "redacted", DropCapabilityCount: len(opts.DropCapabilities),
 		UserNamespace: opts.UserNamespace, NoNewPrivileges: opts.NoNewPrivileges,
 		SeccompProfile: opts.SeccompProfile, SecurityProfile: opts.SecurityProfile, ResourceProfile: opts.ResourceProfile, NoContainerStateMade: true,
@@ -2323,6 +2580,7 @@ Usage:
   boxr deploy down [--time 10s] [--remove] STACK
   boxr deploy example
   boxr features [--json]
+  boxr admission validate POLICY.json
   boxr completion bash|zsh|fish|powershell
   boxr help
 
@@ -2338,16 +2596,19 @@ Run options:
   --rootfs PATH     use a root filesystem directory (Linux, privileged)
   --overlay-dir PATH keep writes in a persistent OverlayFS layer (requires --rootfs)
   --read-only-rootfs make the selected root filesystem read-only
+  --landlock        additionally restrict writes to writable bind/tmpfs mounts (requires --read-only-rootfs)
   --mount-proc      mount a new proc filesystem inside rootfs
-  --mount SRC:DST[:ro|rw] bind mount a host path (repeatable)
+  --mount SRC:DST[:ro|rw][:idmap] bind mount a host path; idmap requires --userns
+  --volume NAME:DST[:ro|rw][:idmap] bind mount a named volume
   --tmpfs DST[:SIZE[:MODE]] mount a bounded tmpfs (repeatable)
   --network host|none|bridge use host, isolated, or managed IPv4 bridge networking
   --network-name NAME  select a managed bridge when --network bridge
   --publish, -p SPEC  publish [HOST_IP:]HOST_PORT:CONTAINER_PORT[/tcp|udp] (bridge only)
-  --userns          map the invoking UID/GID to root in a private user namespace
+  --userns          enable a private user namespace with subordinate UID/GID mappings
   --cap-drop NAME   remove a Linux capability, or ALL (repeatable)
   --no-new-privileges block privilege gain through execve
-  --seccomp-profile baseline deny selected high-risk syscalls (Linux)
+  --seccomp-profile baseline|custom select a built-in or versioned custom syscall filter
+  --seccomp-policy-file PATH load a strict JSON policy (selects custom)
   --security-profile default|baseline|restricted|untrusted apply mandatory security presets
   --memory-high N   set the cgroup v2 memory.high threshold
   --memory-low N    set the cgroup v2 memory.low protection
@@ -2433,17 +2694,32 @@ func validateEnv(value string) error {
 
 func parseBindMount(value string) (container.BindMount, error) {
 	parts := strings.Split(value, ":")
-	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
-		return container.BindMount{}, fmt.Errorf("expected SOURCE:TARGET[:ro|rw]")
+	if len(parts) < 2 || len(parts) > 4 || parts[0] == "" || parts[1] == "" {
+		return container.BindMount{}, fmt.Errorf("expected SOURCE:TARGET[:ro|rw][:idmap]")
 	}
 	mount := container.BindMount{Source: parts[0], Target: parts[1]}
-	if len(parts) == 3 {
-		switch parts[2] {
+	readOnlySet, readWriteSet, idMapSet := false, false, false
+	for _, option := range parts[2:] {
+		switch option {
 		case "ro":
+			if readOnlySet || readWriteSet {
+				return container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
 			mount.ReadOnly = true
+			readOnlySet = true
 		case "rw":
+			if readOnlySet || readWriteSet {
+				return container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
+			readWriteSet = true
+		case "idmap":
+			if idMapSet {
+				return container.BindMount{}, fmt.Errorf("idmap may only be specified once")
+			}
+			mount.IDMapped = true
+			idMapSet = true
 		default:
-			return container.BindMount{}, fmt.Errorf("mount mode must be ro or rw")
+			return container.BindMount{}, fmt.Errorf("mount option %q is unsupported (use ro, rw, or idmap)", option)
 		}
 	}
 	if !strings.HasPrefix(mount.Source, "/") || !strings.HasPrefix(mount.Target, "/") {
@@ -3853,6 +4129,15 @@ var implementedFeatures = []string{
 	"Dockerfile SHELL instructions persist the selected shell in OCI image config and apply inherited shell arrays to shell-form RUN CMD and ENTRYPOINT across build stages",
 	"Dockerfile COPY --chown applies validated numeric UID:GID ownership to copied files directories and symlinks without following links",
 	"Docker bridge network discovery maps container IDs names and endpoint aliases into private managed /etc/hosts files refreshed in place on attach and detach",
+	"versioned custom seccomp profiles with argument-aware filters and strict schema validation",
+	"AppArmor host LSM enabled-state diagnostics",
+	"SELinux host enforcing and permissive diagnostics",
+	"per-workload AppArmor and SELinux exec-boundary security transitions",
+	"Docker Engine API and Compose security_opt map AppArmor and no-new-privileges while rejecting unsupported or weakening host security policies",
+	"Linux capability audit reads effective permitted inheritable bounding and ambient process capability masks",
+	"requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set",
+	"sealed memfd secret injection creates workload-owned mode-0400 files in a private read-only /run/secrets tmpfs without persisting source paths or exposing secret values in helper argv or environment",
+	"file-backed Compose secrets resolve transient host sources validate private files and are re-supplied through sealed descriptors without serializing source paths",
 }
 
 func printFeatures(stdout io.Writer) {
@@ -3903,7 +4188,7 @@ func runCompletion(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: boxr completion bash|zsh|fish|powershell")
 		return 2
 	}
-	commands := "daemon pull push build images tag rmi container compose create start restart rename run exec ps inspect stop kill wait logs network volume image stats rm events prune info system doctor support-bundle rootfs config deploy features version help completion"
+	commands := "daemon pull push build images tag rmi container compose create start restart rename run exec ps inspect stop kill wait logs network volume image stats rm events prune info system doctor admission support-bundle rootfs config deploy features version help completion"
 	switch args[0] {
 	case "bash":
 		fmt.Fprintf(stdout, `_boxr_complete() { COMPREPLY=($(compgen -W "%s" -- "${COMP_WORDS[COMP_CWORD]}")); }
@@ -4186,6 +4471,10 @@ func runDeploy(args []string, stdout, stderr io.Writer) int {
 		if code != 0 {
 			return code
 		}
+		if err := validateDeploymentSecretSources(file, plan); err != nil {
+			fmt.Fprintf(stderr, "boxr deploy up: %v\n", err)
+			return 1
+		}
 		if plan.Name == "" {
 			fmt.Fprintln(stderr, "boxr deploy up: deployment manifest must define a name")
 			return 2
@@ -4402,6 +4691,38 @@ func deploymentServiceStartTimeout(service deploy.Service, fallback time.Duratio
 	return fallback
 }
 
+func deploymentSecretArgs(sources []container.SecretSource) ([]string, error) {
+	args := make([]string, 0, len(sources)*2)
+	for index, source := range sources {
+		if err := container.ValidateSecretName(source.Name); err != nil {
+			return nil, fmt.Errorf("secret source %d has an invalid name: %w", index+1, err)
+		}
+		if source.Path == "" || strings.TrimSpace(source.Path) != source.Path ||
+			len(source.Path) > 4096 || strings.ContainsRune(source.Path, '\x00') ||
+			!filepath.IsAbs(source.Path) || filepath.Clean(source.Path) != source.Path {
+			return nil, fmt.Errorf("secret %q source must be a clean absolute path", source.Name)
+		}
+		args = append(args, "--secret", source.Name+"="+source.Path)
+	}
+	return args, nil
+}
+
+func validateDeploymentSecretSources(file deploy.File, plan deploy.Plan) error {
+	for _, serviceName := range plan.ExecutionOrder {
+		service, exists := file.Services[serviceName]
+		if !exists || len(service.Options.SecretMounts) == 0 {
+			continue
+		}
+		if len(service.Options.SecretMounts) != len(service.SecretSources) {
+			return fmt.Errorf("service %q has incomplete runtime secret sources", serviceName)
+		}
+		if err := container.ValidateSecretSources(service.Options.SecretMounts, service.SecretSources); err != nil {
+			return fmt.Errorf("service %q secrets: %w", serviceName, err)
+		}
+	}
+	return nil
+}
+
 func deploymentContainerOptions(service deploy.Service) (container.Options, error) {
 	options := service.Options
 	if len(service.EnvFiles) > 0 {
@@ -4454,7 +4775,11 @@ func deferImageServiceBindMounts(image string, options *container.Options) ([]st
 		if mount.ReadOnly {
 			mode = "ro"
 		}
-		args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode)
+		if mount.IDMapped {
+			args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode+":idmap")
+		} else {
+			args = append(args, "--mount", mount.Source+":"+mount.Target+":"+mode)
+		}
 	}
 	// config.Load validates options before --image unpacks its rootfs. Pass
 	// mounts as run flags so the CLI applies them after image extraction.
@@ -4486,6 +4811,10 @@ func startDeploymentProcess(executable, stack string, order int, serviceName str
 	if err != nil {
 		return nil, fmt.Errorf("prepare image service mounts: %w", err)
 	}
+	secretArgs, err := deploymentSecretArgs(service.SecretSources)
+	if err != nil {
+		return nil, fmt.Errorf("prepare service secrets: %w", err)
+	}
 	runFile := config.RunFile{
 		Version:           1,
 		Name:              options.Name,
@@ -4508,6 +4837,7 @@ func startDeploymentProcess(executable, stack string, order int, serviceName str
 		return nil, fmt.Errorf("write private service config: %w", err)
 	}
 	args := []string{"run", "--config", configPath}
+	args = append(args, secretArgs...)
 	if service.Image != "" {
 		args = append(args, "--image", service.Image)
 	}
@@ -5903,8 +6233,8 @@ func normalizePublishedPorts(mappings []container.PortMapping) []container.PortM
 
 func parseVolumeMount(value string) (string, container.BindMount, error) {
 	parts := strings.Split(value, ":")
-	if len(parts) < 2 || len(parts) > 3 || strings.TrimSpace(parts[0]) == "" {
-		return "", container.BindMount{}, fmt.Errorf("expected NAME:/absolute/target[:ro|rw]")
+	if len(parts) < 2 || len(parts) > 4 || strings.TrimSpace(parts[0]) == "" {
+		return "", container.BindMount{}, fmt.Errorf("expected NAME:/absolute/target[:ro|rw][:idmap]")
 	}
 	name := parts[0]
 	if err := volume.ValidateName(name); err != nil {
@@ -5914,13 +6244,28 @@ func parseVolumeMount(value string) (string, container.BindMount, error) {
 	if !filepath.IsAbs(mount.Target) || filepath.Clean(mount.Target) == "/" || strings.Contains(mount.Target, "\\") {
 		return "", container.BindMount{}, fmt.Errorf("volume target must be an absolute container path other than /")
 	}
-	if len(parts) == 3 {
-		switch parts[2] {
+	readOnlySet, readWriteSet, idMapSet := false, false, false
+	for _, option := range parts[2:] {
+		switch option {
 		case "ro":
+			if readOnlySet || readWriteSet {
+				return "", container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
 			mount.ReadOnly = true
+			readOnlySet = true
 		case "rw":
+			if readOnlySet || readWriteSet {
+				return "", container.BindMount{}, fmt.Errorf("mount access mode may only be specified once")
+			}
+			readWriteSet = true
+		case "idmap":
+			if idMapSet {
+				return "", container.BindMount{}, fmt.Errorf("idmap may only be specified once")
+			}
+			mount.IDMapped = true
+			idMapSet = true
 		default:
-			return "", container.BindMount{}, fmt.Errorf("mount mode must be ro or rw")
+			return "", container.BindMount{}, fmt.Errorf("mount option %q is unsupported (use ro, rw, or idmap)", option)
 		}
 	}
 	return name, mount, nil
@@ -6139,7 +6484,7 @@ func runNetwork(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func runDetachedContainer(args []string, stdout, stderr io.Writer) int {
+func runDetachedContainer(args []string, stdout, stderr io.Writer, secretFiles []*os.File) int {
 	if runtime.GOOS != "linux" {
 		fmt.Fprintln(stderr, "boxr run --detach: detached container execution is supported on Linux only")
 		return 2
@@ -6186,11 +6531,19 @@ func runDetachedContainer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "boxr run --detach: create startup handshake: %v\n", err)
 		return 1
 	}
-	childArgs := append([]string{"__boxr-detached-run"}, args...)
+	childArgs := []string{"__boxr-detached-run"}
+	extraFiles := []*os.File{writer}
+	if len(secretFiles) > 0 {
+		// fd 3 is the detached-start handshake; sealed secret descriptors move
+		// to fd 4+ in the supervisor and remain sealed across the second exec.
+		childArgs = append(childArgs, "--internal-secret-fd-base=4")
+		extraFiles = append(extraFiles, secretFiles...)
+	}
+	childArgs = append(childArgs, args...)
 	command := exec.Command(executable, childArgs...)
 	command.Stdout = logFile
 	command.Stderr = logFile
-	command.ExtraFiles = []*os.File{writer}
+	command.ExtraFiles = extraFiles
 	command.SysProcAttr = detachedProcessSysProcAttr()
 	if err := command.Start(); err != nil {
 		_ = reader.Close()

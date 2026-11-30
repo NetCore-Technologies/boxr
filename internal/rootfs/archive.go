@@ -227,6 +227,12 @@ func PackTarGz(source, destination string) (Manifest, error) {
 	if err != nil {
 		return manifest, err
 	}
+	// Resolve the source root before comparing destinations. A caller may
+	// provide a symlink to the rootfs, so lexical paths are not sufficient.
+	source, err = filepath.EvalSymlinks(source)
+	if err != nil {
+		return manifest, fmt.Errorf("resolve rootfs source: %w", err)
+	}
 	destination, err = filepath.Abs(destination)
 	if err != nil {
 		return manifest, err
@@ -238,13 +244,32 @@ func PackTarGz(source, destination string) (Manifest, error) {
 	if !info.IsDir() {
 		return manifest, fmt.Errorf("rootfs source must be a directory")
 	}
-	rel, err := filepath.Rel(source, destination)
-	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return manifest, fmt.Errorf("archive destination must be outside the rootfs")
-	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 		return manifest, err
 	}
+	// Canonicalize the destination parent before checking containment. A
+	// symlinked parent can otherwise make an external-looking path resolve
+	// back into the rootfs, causing the archive to include its own temp file.
+	destinationParent, err := filepath.EvalSymlinks(filepath.Dir(destination))
+	if err != nil {
+		return manifest, fmt.Errorf("resolve archive destination parent: %w", err)
+	}
+	destination = filepath.Join(destinationParent, filepath.Base(destination))
+	rel, err := filepath.Rel(source, destination)
+	if err != nil {
+		return manifest, fmt.Errorf("compare rootfs and archive paths: %w", err)
+	}
+	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+		return manifest, fmt.Errorf("archive destination must be outside the rootfs")
+	}
+	// Anchor reads to the source root so a path swapped for an escaping
+	// symlink between Walk's metadata lookup and file opening cannot expose
+	// files outside the rootfs being archived.
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return manifest, fmt.Errorf("open rootfs source: %w", err)
+	}
+	defer sourceRoot.Close()
 	temporary, err := os.CreateTemp(filepath.Dir(destination), ".boxr-rootfs-*.tar.gz")
 	if err != nil {
 		return manifest, err
@@ -286,7 +311,7 @@ func PackTarGz(source, destination string) (Manifest, error) {
 		header.Gname = ""
 		header.PAXRecords = nil
 		if fileInfo.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(filePath)
+			link, err := sourceRoot.Readlink(relative)
 			if err != nil {
 				return err
 			}
@@ -296,7 +321,7 @@ func PackTarGz(source, destination string) (Manifest, error) {
 			return err
 		}
 		if fileInfo.Mode().IsRegular() {
-			file, err := os.Open(filePath)
+			file, err := sourceRoot.Open(relative)
 			if err != nil {
 				return err
 			}

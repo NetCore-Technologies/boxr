@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,7 +42,13 @@ func setupEngineAPITest(t *testing.T) *Server {
 	t.Setenv("BOXR_STATE_DIR", root+"/state")
 	t.Setenv("BOXR_IMAGE_DIR", root+"/images")
 	t.Setenv("BOXR_NETWORK_DIR", root+"/networks")
-	return New("test-version")
+	server := New("test-version")
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Errorf("close Engine API server: %v", err)
+		}
+	})
+	return server
 }
 
 func engineAPIRequest(server *Server, method, target string) *httptest.ResponseRecorder {
@@ -3773,5 +3780,399 @@ func TestDockerContainerInspectPreservesTTYAndStdinConfig(t *testing.T) {
 		if inspected.Config[key] != want {
 			t.Errorf("Docker inspect Config.%s = %#v, want %t", key, inspected.Config[key], want)
 		}
+	}
+}
+
+func TestDockerCreateMapsSupportedSecurityOptions(t *testing.T) {
+	server := setupEngineAPITest(t)
+	const reference = "registry.example/team/lsm-app:latest"
+	importEngineAPITestImage(t, reference)
+	body := `{"Image":"registry.example/team/lsm-app:latest","HostConfig":{"SecurityOpt":["apparmor=container-default","no-new-privileges=true"]}}`
+	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name=lsm-app", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	record, err := state.Get(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Remove(record.ID)
+	if record.Options.AppArmorProfile != "container-default" || !record.Options.NoNewPrivileges {
+		t.Fatalf("persisted security options = %#v", record.Options)
+	}
+	inspect := engineAPIRequest(server, http.MethodGet, "/v1.45/containers/"+record.ID+"/json")
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("inspect status=%d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspected struct {
+		HostConfig struct {
+			SecurityOpt []string `json:"SecurityOpt"`
+		} `json:"HostConfig"`
+	}
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspected); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"apparmor=container-default", "no-new-privileges=true"}
+	if !reflect.DeepEqual(inspected.HostConfig.SecurityOpt, want) {
+		t.Fatalf("inspect SecurityOpt = %v, want %v", inspected.HostConfig.SecurityOpt, want)
+	}
+}
+
+func TestDockerCreateRejectsUnsupportedSecurityOptions(t *testing.T) {
+	server := setupEngineAPITest(t)
+	for _, value := range []string{"apparmor=unconfined", "seccomp=unconfined", "label=disable", "no-new-privileges=maybe"} {
+		t.Run(value, func(t *testing.T) {
+			body, err := json.Marshal(map[string]any{
+				"Image":      "alpine:latest",
+				"HostConfig": map[string]any{"SecurityOpt": []string{value}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("create with %q status=%d body=%s, want 400", value, response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func createSecretEnabledEngineAPITestContainer(t *testing.T, server *Server, reference, containerName, secretName, source string) string {
+	t.Helper()
+	importEngineAPITestImage(t, reference)
+	body, err := json.Marshal(dockerCreateRequest{
+		Image: reference,
+		HostConfig: dockerHostConfig{
+			Secrets: []dockerSecretReference{{Name: secretName, Source: source}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name="+url.QueryEscape(containerName), bytes.NewReader(body))
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("secret create status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ID == "" {
+		t.Fatal("secret create returned an empty container ID")
+	}
+	return result.ID
+}
+
+func TestDockerCreateSecretsPersistsNamesAndStartsWithSealedDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-app:latest"
+	secretPath := filepath.Join(t.TempDir(), "db-password")
+	secretValue := []byte("test-db-password-not-persisted")
+	if err := os.WriteFile(secretPath, secretValue, 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-app", "db-password", secretPath)
+
+	record, err := state.Get(containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Options.SecretMounts) != 1 || record.Options.SecretMounts[0].Name != "db-password" {
+		t.Fatalf("persisted secret mount metadata = %#v", record.Options.SecretMounts)
+	}
+	configData, err := state.ReadEngineConfig(containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(configData, []byte(secretPath)) || bytes.Contains(configData, secretValue) {
+		t.Fatalf("private Engine config leaked a secret source path or value: %s", configData)
+	}
+	recordOptions, err := json.Marshal(record.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(recordOptions, []byte(secretPath)) || bytes.Contains(recordOptions, secretValue) {
+		t.Fatal("container record options contain a secret source path or value")
+	}
+
+	inspect := engineAPIRequest(server, http.MethodGet, "/v1.45/containers/"+containerID+"/json")
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("secret inspect status=%d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspected struct {
+		HostConfig struct {
+			Secrets []map[string]any `json:"Secrets"`
+		} `json:"HostConfig"`
+		Mounts []map[string]any `json:"Mounts"`
+	}
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspected); err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.HostConfig.Secrets) != 1 || inspected.HostConfig.Secrets[0]["Name"] != "db-password" {
+		t.Fatalf("inspect HostConfig.Secrets = %#v", inspected.HostConfig.Secrets)
+	}
+	if _, exposed := inspected.HostConfig.Secrets[0]["Source"]; exposed {
+		t.Fatalf("inspect exposed the host secret source: %#v", inspected.HostConfig.Secrets[0])
+	}
+	foundMount := false
+	for _, mount := range inspected.Mounts {
+		if mount["Type"] == "secret" && mount["Name"] == "db-password" &&
+			mount["Destination"] == "/run/secrets/db-password" && mount["Mode"] == "0400" && mount["RW"] == false {
+			foundMount = true
+		}
+		if mount["Source"] == secretPath {
+			t.Fatalf("inspect Mounts exposed the host secret source: %#v", mount)
+		}
+	}
+	if !foundMount {
+		t.Fatalf("inspect omitted the read-only /run/secrets mount: %#v", inspected.Mounts)
+	}
+
+	originalLauncher := launchEngineAPICreatedContainerWithFiles
+	defer func() { launchEngineAPICreatedContainerWithFiles = originalLauncher }()
+	var capturedArgs []string
+	var capturedSecret []byte
+	called := false
+	launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (string, string, error) {
+		called = true
+		capturedArgs = append([]string(nil), args...)
+		if len(files) != 1 {
+			t.Fatalf("start inherited %d secret descriptors, want 1", len(files))
+		}
+		if err := container.ValidateSealedSecretFiles(record.Options.SecretMounts, files); err != nil {
+			t.Fatalf("start received an invalid sealed memfd: %v", err)
+		}
+		if _, err := files[0].Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		var readErr error
+		capturedSecret, readErr = io.ReadAll(files[0])
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return "", "", nil
+	}
+	start := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/start")
+	if start.Code != http.StatusNoContent {
+		t.Fatalf("secret start status=%d body=%s", start.Code, start.Body.String())
+	}
+	if !called || !slices.Contains(capturedArgs, "--internal-secret-fds") {
+		t.Fatalf("secret start did not use inherited sealed descriptors: called=%v args=%v", called, capturedArgs)
+	}
+	for _, argument := range capturedArgs {
+		if strings.Contains(argument, secretPath) || strings.Contains(argument, string(secretValue)) {
+			t.Fatalf("secret path/value leaked into start argv: %q", argument)
+		}
+	}
+	if !bytes.Equal(capturedSecret, secretValue) {
+		t.Fatalf("inherited memfd content = %q, want %q", capturedSecret, secretValue)
+	}
+}
+
+func TestDockerStartFailsClosedAfterEngineAPIServerRestart(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-restart:latest"
+	secretPath := filepath.Join(t.TempDir(), "api-token")
+	if err := os.WriteFile(secretPath, []byte("restart-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-restart", "api-token", secretPath)
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/start")
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "recreate the container") {
+		t.Fatalf("start without volatile secret cache status=%d body=%s", response.Code, response.Body.String())
+	}
+	record, err := state.Get(containerID)
+	if err != nil {
+		t.Fatalf("container record should remain available for explicit recreation: %v", err)
+	}
+	if record.Status != "created" {
+		t.Fatalf("container status changed after fail-closed start: %q", record.Status)
+	}
+}
+
+func TestDockerDeleteClosesCachedSecretDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-delete:latest"
+	secretPath := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secretPath, []byte("delete-me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-delete", "api-key", secretPath)
+	files, exists := server.containerSecretDescriptors(containerID)
+	if !exists || len(files) != 1 {
+		t.Fatalf("cached secret descriptors = %#v, exists=%v", files, exists)
+	}
+	response := engineAPIRequest(server, http.MethodDelete, "/v1.45/containers/"+containerID)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("secret container delete status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, exists := server.containerSecretDescriptors(containerID); exists {
+		t.Fatal("secret descriptors remained cached after container deletion")
+	}
+	if _, err := files[0].Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("secret memfd Stat() error=%v, want os.ErrClosed", err)
+	}
+}
+
+func TestDockerCreateRejectsUnsafeSecretSourcesBeforeCreatingState(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-validation:latest"
+	importEngineAPITestImage(t, reference)
+	secretDirectory := t.TempDir()
+	privateSource := filepath.Join(secretDirectory, "private")
+	publicSource := filepath.Join(secretDirectory, "public")
+	missingSource := filepath.Join(secretDirectory, "missing")
+	symlinkSource := filepath.Join(secretDirectory, "symlink")
+	if err := os.WriteFile(privateSource, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publicSource, []byte("public"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(privateSource, symlinkSource); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		secrets   []dockerSecretReference
+		wantError string
+	}{
+		{name: "relative source", secrets: []dockerSecretReference{{Name: "token", Source: "relative/file"}}, wantError: "absolute"},
+		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "inspect"}
+		{name: "symlink source", secrets: []dockerSecretReference{{Name: "token", Source: symlinkSource}}, wantError: "regular"},
+		{name: "group readable source", secrets: []dockerSecretReference{{Name: "token", Source: publicSource}}, wantError: "permissions"},
+		{name: "invalid name", secrets: []dockerSecretReference{{Name: "../token", Source: privateSource}}, wantError: "Name"},
+		{name: "duplicate name", secrets: []dockerSecretReference{{Name: "token", Source: privateSource}, {Name: "token", Source: privateSource}}, wantError: "duplicate"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(dockerCreateRequest{
+				Image:      reference,
+				HostConfig: dockerHostConfig{Secrets: test.secrets},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create?name=invalid-secret", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), test.wantError) {
+				t.Fatalf("unsafe secret create status=%d body=%s, want 400 containing %q", response.Code, response.Body.String(), test.wantError)
+			}
+		})
+	}
+	records, err := state.List(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("failed secret creates left container records behind: %#v", records)
+	}
+	server.secretMu.Lock()
+	cached := len(server.containerSecretFiles)
+	server.secretMu.Unlock()
+	if cached != 0 {
+		t.Fatalf("failed secret creates left %d descriptor cache entries", cached)
+	}
+}
+
+func TestDockerSecretReferencesRejectsResourceAndPathBounds(t *testing.T) {
+	if _, _, err := dockerSecretReferences([]dockerSecretReference{{Name: "token", Source: "/tmp/../etc/passwd"}}); err == nil {
+		t.Fatal("non-canonical absolute secret source was accepted")
+	}
+	if _, _, err := dockerSecretReferences([]dockerSecretReference{{Name: "token", Source: "/tmp/secret\nfile"}}); err == nil {
+		t.Fatal("secret source containing a newline was accepted")
+	}
+	tooMany := make([]dockerSecretReference, container.MaxSecretMounts+1)
+	for index := range tooMany {
+		tooMany[index] = dockerSecretReference{Name: fmt.Sprintf("secret-%02d", index), Source: "/tmp/source"}
+	}
+	if _, _, err := dockerSecretReferences(tooMany); err == nil {
+		t.Fatal("too many Engine API secrets were accepted")
+	}
+}
+
+func TestDockerRestartUsesCachedSealedSecretDescriptors(t *testing.T) {
+	server := setupEngineAPITest(t)
+	reference := "registry.example/team/secret-restart-flow:latest"
+	secretPath := filepath.Join(t.TempDir(), "restart-secret")
+	secretValue := []byte("restart-flow-private-value")
+	if err := os.WriteFile(secretPath, secretValue, 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerID := createSecretEnabledEngineAPITestContainer(t, server, reference, "secret-restart-flow", "restart-token", secretPath)
+	if err := state.Start(containerID, os.Getpid()); err != nil {
+		t.Fatalf("model running secret-enabled container: %v", err)
+	}
+
+	originalPlainLauncher := launchEngineAPICreatedContainer
+	originalFileLauncher := launchEngineAPICreatedContainerWithFiles
+	defer func() {
+		launchEngineAPICreatedContainer = originalPlainLauncher
+		launchEngineAPICreatedContainerWithFiles = originalFileLauncher
+	}()
+	var stopArgs []string
+	launchEngineAPICreatedContainer = func(executable string, args []string) (string, string, error) {
+		stopArgs = append([]string(nil), args...)
+		return "", "", nil
+	}
+	var startArgs []string
+	var startedSecret []byte
+	launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (string, string, error) {
+		startArgs = append([]string(nil), args...)
+		if len(files) != 1 {
+			t.Fatalf("restart inherited %d descriptors, want 1", len(files))
+		}
+		if err := container.ValidateSealedSecretFiles([]container.SecretMount{{Name: "restart-token"}}, files); err != nil {
+			t.Fatalf("restart descriptor validation: %v", err)
+		}
+		if _, err := files[0].Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		startedSecret, err = io.ReadAll(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "", "", nil
+	}
+
+	response := engineAPIRequest(server, http.MethodPost, "/v1.45/containers/"+containerID+"/restart?t=5")
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("secret restart status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(stopArgs) != 4 || stopArgs[0] != "stop" || stopArgs[1] != "--time" ||
+		stopArgs[2] != "5s" || stopArgs[3] != containerID {
+		t.Fatalf("secret restart stop command = %#v", stopArgs)
+	}
+	if len(startArgs) != 9 || startArgs[0] != "run" ||
+		!slices.Contains(startArgs, "--internal-secret-fds") {
+		t.Fatalf("secret restart did not invoke descriptor-aware detached run: %#v", startArgs)
+	}
+	for _, arg := range startArgs {
+		if strings.Contains(arg, secretPath) || strings.Contains(arg, string(secretValue)) {
+			t.Fatalf("secret path/value leaked into restart argv: %q", arg)
+		}
+	}
+	if !bytes.Equal(startedSecret, secretValue) {
+		t.Fatalf("restart secret memfd value = %q, want %q", startedSecret, secretValue)
 	}
 }

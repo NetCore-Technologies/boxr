@@ -37,6 +37,8 @@ const (
 type Server struct {
 	version               string
 	containerTransitions  containerTransitionLocks
+	secretMu              sync.Mutex
+	containerSecretFiles  map[string][]*os.File
 	imageMu               sync.Mutex
 	volumeMu              sync.Mutex
 	containerPruneMu      sync.Mutex
@@ -70,10 +72,120 @@ func New(version string) *Server {
 		updateCgroupResources: container.UpdateCgroupResources,
 		setCgroupFrozen:       container.SetCgroupFrozen,
 		execSessions:          make(map[string]*dockerExecSession),
+		containerSecretFiles:  make(map[string][]*os.File),
 	}
 }
 
+// cacheContainerSecretFiles transfers ownership of sealed memfds to the
+// Engine API server. File contents and source paths are never persisted.
+func (s *Server) cacheContainerSecretFiles(id string, files []*os.File) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("container ID is required for secret descriptor cache")
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	for index, file := range files {
+		if file == nil {
+			return fmt.Errorf("secret descriptor %d is unavailable", index+1)
+		}
+	}
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	if _, exists := s.containerSecretFiles[id]; exists {
+		return fmt.Errorf("container %s already has cached secret descriptors", id)
+	}
+	s.containerSecretFiles[id] = append([]*os.File(nil), files...)
+	return nil
+}
+
+// containerSecretDescriptors returns a borrowed descriptor slice. Container
+// transition locking serializes start/delete for this ID while the child
+// process inherits the descriptors.
+func (s *Server) containerSecretDescriptors(id string) ([]*os.File, bool) {
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	files, exists := s.containerSecretFiles[id]
+	return append([]*os.File(nil), files...), exists
+}
+
+// reconcileContainerSecretDescriptors releases volatile memfds for records
+// removed outside an API delete request, such as AutoRemove after workload exit.
+func (s *Server) reconcileContainerSecretDescriptors() {
+	s.secretMu.Lock()
+	ids := make([]string, 0, len(s.containerSecretFiles))
+	for id := range s.containerSecretFiles {
+		ids = append(ids, id)
+	}
+	s.secretMu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+
+	records, err := state.List(true)
+	if err != nil {
+		return
+	}
+	live := make(map[string]struct{}, len(records))
+	for _, record := range records {
+		live[record.ID] = struct{}{}
+	}
+
+	for _, id := range ids {
+		if _, exists := live[id]; exists {
+			continue
+		}
+		// Serialize reconciliation with start/delete/prune for the same ID,
+		// then re-check existence. A record can be removed after List() or
+		// recreated/changed before its transition lock is acquired.
+		unlock := s.containerTransitions.lock(id)
+		_, getErr := state.Get(id)
+		if getErr != nil && strings.Contains(getErr.Error(), "no container matches") {
+			_ = s.closeContainerSecretDescriptors(id)
+		}
+		unlock()
+	}
+}
+
+func (s *Server) closeContainerSecretDescriptors(id string) error {
+	s.secretMu.Lock()
+	files := s.containerSecretFiles[id]
+	delete(s.containerSecretFiles, id)
+	s.secretMu.Unlock()
+	var result error
+	for _, file := range files {
+		if file != nil {
+			if err := file.Close(); err != nil {
+				result = errors.Join(result, err)
+			}
+		}
+	}
+	return result
+}
+
+// Close releases any secret memfds retained by this in-process API server.
+// Call it during daemon shutdown; restarting the API server intentionally
+// invalidates the volatile create-time secret snapshots.
+func (s *Server) Close() error {
+	s.secretMu.Lock()
+	filesByContainer := s.containerSecretFiles
+	s.containerSecretFiles = make(map[string][]*os.File)
+	s.secretMu.Unlock()
+	var result error
+	for _, files := range filesByContainer {
+		for _, file := range files {
+			if file != nil {
+				if err := file.Close(); err != nil {
+					result = errors.Join(result, err)
+				}
+			}
+		}
+	}
+	return result
+}
+
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	defer s.reconcileContainerSecretDescriptors()
 	writer.Header().Set("API-Version", apiVersion)
 	writer.Header().Set("Docker-Experimental", "false")
 	writer.Header().Set("Ostype", "linux")
@@ -1497,6 +1609,10 @@ func (s *Server) handleContainerDelete(writer http.ResponseWriter, request *http
 			writeError(writer, http.StatusInternalServerError, fmt.Errorf("verify forced container removal: %w", verifyErr))
 			return
 		}
+		if err := s.closeContainerSecretDescriptors(record.ID); err != nil {
+			writeError(writer, http.StatusInternalServerError, fmt.Errorf("close removed container secret descriptors: %w", err))
+			return
+		}
 		if removeVolumes {
 			if err := removeAnonymousVolumesForContainer(record); err != nil {
 				writeError(writer, http.StatusInternalServerError, fmt.Errorf("remove unused anonymous container volumes: %w", err))
@@ -1513,6 +1629,10 @@ func (s *Server) handleContainerDelete(writer http.ResponseWriter, request *http
 	}
 	if err != nil {
 		writeError(writer, http.StatusConflict, err)
+		return
+	}
+	if err := s.closeContainerSecretDescriptors(record.ID); err != nil {
+		writeError(writer, http.StatusInternalServerError, fmt.Errorf("close removed container secret descriptors: %w", err))
 		return
 	}
 	if removeVolumes {
@@ -1722,6 +1842,16 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		volumeNames[item.Path] = item.Name
 	}
 	mounts := make([]map[string]any, 0, len(record.Options.BindMounts)+len(record.Options.TmpfsMounts))
+	for _, secret := range record.Options.SecretMounts {
+		mounts = append(mounts, map[string]any{
+			"Type":        "secret",
+			"Name":        secret.Name,
+			"Source":      "",
+			"Destination": filepath.Join("/run/secrets", secret.Name),
+			"Mode":        "0400",
+			"RW":          false,
+		})
+	}
 	for _, mount := range record.Options.BindMounts {
 		mountType := "bind"
 		mountInfo := map[string]any{
@@ -1735,6 +1865,13 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 			delete(mountInfo, "Propagation")
 		}
 		mounts = append(mounts, mountInfo)
+	}
+	securityOptions := make([]string, 0, 2)
+	if record.Options.AppArmorProfile != "" {
+		securityOptions = append(securityOptions, "apparmor="+record.Options.AppArmorProfile)
+	}
+	if record.Options.NoNewPrivileges {
+		securityOptions = append(securityOptions, "no-new-privileges=true")
 	}
 	tmpfsHostConfig := make(map[string]string, len(record.Options.TmpfsMounts))
 	for _, mount := range record.Options.TmpfsMounts {
@@ -1765,7 +1902,12 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		"Healthcheck":  record.Options.Healthcheck,
 		"OpenStdin":    record.Options.OpenStdin, "StdinOnce": record.Options.StdinOnce, "Tty": record.Options.TTY,
 	}
+	secretMetadata := make([]map[string]string, 0, len(record.Options.SecretMounts))
+	for _, secret := range record.Options.SecretMounts {
+		secretMetadata = append(secretMetadata, map[string]string{"Name": secret.Name})
+	}
 	hostConfig := map[string]any{
+		"Secrets":           secretMetadata,
 		"NetworkMode":       dockerNetworkMode(record.Options),
 		"Memory":            record.Options.MemoryLimitBytes,
 		"MemoryReservation": record.Options.MemoryLowBytes,
@@ -1773,8 +1915,10 @@ func (s *Server) handleContainerInspect(writer http.ResponseWriter, query string
 		"NanoCpus":          int64(record.Options.CPUs * 1e9), "PidsLimit": record.Options.PidsLimit,
 		"RestartPolicy": map[string]any{"Name": dockerRestartPolicy(record.Options.RestartPolicy), "MaximumRetryCount": record.Options.RestartMaxRetries},
 		"PortBindings":  dockerPortBindings(record.Options), "Binds": dockerBinds(record.Options),
-		"Tmpfs":      tmpfsHostConfig,
-		"Privileged": false, "ReadonlyRootfs": record.Options.ReadOnlyRootFS,
+		"Tmpfs":          tmpfsHostConfig,
+		"SecurityOpt":    securityOptions,
+		"Privileged":     false,
+		"ReadonlyRootfs": record.Options.ReadOnlyRootFS,
 	}
 	networkAttachments, err := s.containerNetworkAttachments([]state.Record{record})
 	if err != nil {

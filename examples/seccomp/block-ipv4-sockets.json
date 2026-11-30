@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "architectures": ["amd64", "arm64"],
+  "defaultAction": "allow",
+  "syscalls": [
+    {
+      "names": ["socket"],
+      "action": "errno",
+      "args": [
+        {"index": 0, "op": "eq", "value": 2}
+      ]
+    }
+  ]
+}

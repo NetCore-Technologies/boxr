@@ -37,6 +37,15 @@ var launchEngineAPICreatedContainer = func(executable string, args []string) (st
 	return stdoutBuffer.String(), stderrBuffer.String(), err
 }
 
+var launchEngineAPICreatedContainerWithFiles = func(executable string, args []string, files []*os.File) (stdout, stderr string, err error) {
+	command := exec.Command(executable, args...)
+	command.ExtraFiles = append([]*os.File(nil), files...)
+	var stdoutBuffer, stderrBuffer bytes.Buffer
+	command.Stdout, command.Stderr = &stdoutBuffer, &stderrBuffer
+	err = command.Run()
+	return stdoutBuffer.String(), stderrBuffer.String(), err
+}
+
 type dockerCreateRequest struct {
 	Image        string                     `json:"Image"`
 	Cmd          []string                   `json:"Cmd"`
@@ -59,7 +68,13 @@ type dockerCreateRequest struct {
 	HostConfig   dockerHostConfig           `json:"HostConfig"`
 }
 
+type dockerSecretReference struct {
+	Name   string `json:"Name"`
+	Source string `json:"Source"`
+}
+
 type dockerHostConfig struct {
+	Secrets           []dockerSecretReference        `json:"Secrets"`
 	Memory            int64                          `json:"Memory"`
 	MemoryReservation int64                          `json:"MemoryReservation"`
 	MemorySwap        int64                          `json:"MemorySwap"`
@@ -80,6 +95,32 @@ type dockerHostConfig struct {
 	Mounts            []json.RawMessage              `json:"Mounts"`
 	ShmSize           int64                          `json:"ShmSize"`
 	PublishAllPorts   bool                           `json:"PublishAllPorts"`
+}
+
+func dockerSecretReferences(references []dockerSecretReference) ([]container.SecretMount, []container.SecretSource, error) {
+	if len(references) > container.MaxSecretMounts {
+		return nil, nil, fmt.Errorf("HostConfig.Secrets supports at most %d entries", container.MaxSecretMounts)
+	}
+	mounts := make([]container.SecretMount, 0, len(references))
+	sources := make([]container.SecretSource, 0, len(references))
+	seen := make(map[string]struct{}, len(references))
+	for index, reference := range references {
+		if err := container.ValidateSecretName(reference.Name); err != nil {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets[%d].Name: %w", index, err)
+		}
+		if _, exists := seen[reference.Name]; exists {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets contains duplicate name %q", reference.Name)
+		}
+		seen[reference.Name] = struct{}{}
+		if reference.Source == "" || strings.TrimSpace(reference.Source) != reference.Source ||
+			!filepath.IsAbs(reference.Source) || filepath.Clean(reference.Source) != reference.Source ||
+			strings.ContainsAny(reference.Source, "\x00\r\n\t") {
+			return nil, nil, fmt.Errorf("HostConfig.Secrets[%d].Source must be a clean absolute host file path", index)
+		}
+		mounts = append(mounts, container.SecretMount{Name: reference.Name})
+		sources = append(sources, container.SecretSource{Name: reference.Name, Path: reference.Source})
+	}
+	return mounts, sources, nil
 }
 
 type dockerMountBindOptions struct {
@@ -590,6 +631,26 @@ func (s *Server) handleContainerCreate(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusBadRequest, fmt.Errorf("container create request must contain one JSON object"))
 		return
 	}
+	secretMounts, secretSources, err := dockerSecretReferences(input.HostConfig.Secrets)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, err)
+		return
+	}
+	secretFiles, err := container.OpenSecretSources(secretMounts, secretSources)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, fmt.Errorf("HostConfig.Secrets source validation: %w", err))
+		return
+	}
+	secretFilesTransferred := false
+	defer func() {
+		if !secretFilesTransferred {
+			for _, file := range secretFiles {
+				if file != nil {
+					_ = file.Close()
+				}
+			}
+		}
+	}()
 	name, err := singleQueryValue(request.URL.Query(), "name")
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err)
@@ -616,6 +677,12 @@ func (s *Server) handleContainerCreate(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusInternalServerError, fmt.Errorf("persist private container configuration: %w", err))
 		return
 	}
+	if err := s.cacheContainerSecretFiles(record.ID, secretFiles); err != nil {
+		_ = state.RemoveCreated(record.ID)
+		writeError(writer, http.StatusInternalServerError, fmt.Errorf("cache sealed container secrets: %w", err))
+		return
+	}
+	secretFilesTransferred = true
 	writeJSON(writer, http.StatusCreated, map[string]any{
 		"Id":       record.ID,
 		"Warnings": []string{},
@@ -741,7 +808,8 @@ func createContainerRecord(name string, input dockerCreateRequest) (result state
 		}
 	}
 	validationOptions := options
-	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 || len(validationOptions.TmpfsMounts) > 0 {
+	if validationOptions.ReadOnlyRootFS || len(validationOptions.BindMounts) > 0 ||
+		len(validationOptions.TmpfsMounts) > 0 || len(validationOptions.SecretMounts) > 0 {
 		validationOptions.RootFS = "/boxr-engine-api-create-validation"
 	}
 	if err := validationOptions.Validate(); err != nil {
@@ -977,7 +1045,12 @@ func copyUpDockerVolumes(mounts []container.BindMount, rootPath string) error {
 }
 
 func dockerOptions(host dockerHostConfig) (container.Options, error) {
+	secretMounts, _, err := dockerSecretReferences(host.Secrets)
+	if err != nil {
+		return container.Options{}, err
+	}
 	options := container.Options{
+		SecretMounts:      secretMounts,
 		NetworkMode:       "none",
 		CgroupEnabled:     true,
 		MemoryLimitBytes:  host.Memory,
@@ -1019,8 +1092,11 @@ func dockerOptions(host dockerHostConfig) (container.Options, error) {
 		options.MemorySwapMaxBytes = host.Memory
 		options.MemorySwapMaxSet = host.Memory > 0
 	}
-	if host.Privileged || host.PublishAllPorts || len(host.CapAdd) > 0 || len(host.Devices) > 0 || len(host.SecurityOpt) > 0 || len(host.Tmpfs) > 0 {
-		return options, fmt.Errorf("Privileged, CapAdd, Devices, SecurityOpt, legacy Tmpfs and PublishAllPorts are not supported by Engine API create")
+	if host.Privileged || host.PublishAllPorts || len(host.CapAdd) > 0 || len(host.Devices) > 0 || len(host.Tmpfs) > 0 {
+		return options, fmt.Errorf("Privileged, CapAdd, Devices, legacy Tmpfs and PublishAllPorts are not supported by Engine API create")
+	}
+	if err := container.ApplySecurityOptions(&options, host.SecurityOpt); err != nil {
+		return options, fmt.Errorf("HostConfig.SecurityOpt: %w", err)
 	}
 	if host.RestartPolicy.Name == "" {
 		options.RestartPolicy = "no"
@@ -1414,6 +1490,32 @@ func singleQueryValue(query url.Values, key string) (string, error) {
 	return values[0], nil
 }
 
+func (s *Server) cachedSecretDescriptorsForStart(record state.Record) ([]*os.File, bool, error) {
+	if len(record.Options.SecretMounts) == 0 {
+		return nil, false, nil
+	}
+	files, exists := s.containerSecretDescriptors(record.ID)
+	if !exists || len(files) != len(record.Options.SecretMounts) {
+		return nil, true, fmt.Errorf("secret descriptors are unavailable (the Engine API server may have restarted); recreate the container and submit HostConfig.Secrets again")
+	}
+	if err := container.ValidateSealedSecretFiles(record.Options.SecretMounts, files); err != nil {
+		return nil, true, fmt.Errorf("cached secret descriptors failed validation; recreate the container: %w", err)
+	}
+	return files, true, nil
+}
+
+func launchEngineAPISecretAwareStart(executable string, record state.Record, configPath, image string, secretFiles []*os.File, hasSecrets bool) (string, string, error) {
+	args := []string{
+		"run", "--config", configPath, "--image", image,
+		"--detach", "--internal-existing-id", record.ID,
+	}
+	if hasSecrets {
+		args = append(args, "--internal-secret-fds")
+		return launchEngineAPICreatedContainerWithFiles(executable, args, secretFiles)
+	}
+	return launchEngineAPICreatedContainer(executable, args)
+}
+
 func (s *Server) handleContainerRestart(writer http.ResponseWriter, request *http.Request, rawID string) {
 	query, err := decodeContainerID(rawID)
 	if err != nil {
@@ -1455,9 +1557,52 @@ func (s *Server) handleContainerRestart(writer http.ResponseWriter, request *htt
 		writeError(writer, http.StatusInternalServerError, err)
 		return
 	}
-	stdout, stderr, launchErr := launchEngineAPICreatedContainer(executable, []string{
-		"restart", "--time", timeout.String(), record.ID,
-	})
+	secretFiles, hasSecrets, secretErr := s.cachedSecretDescriptorsForStart(record)
+	if secretErr != nil {
+		writeError(writer, http.StatusConflict, secretErr)
+		return
+	}
+	if !hasSecrets {
+		stdout, stderr, launchErr := launchEngineAPICreatedContainer(executable, []string{
+			"restart", "--time", timeout.String(), record.ID,
+		})
+		if launchErr != nil {
+			message := strings.TrimSpace(stderr)
+			if message == "" {
+				message = strings.TrimSpace(stdout)
+			}
+			if message == "" {
+				message = launchErr.Error()
+			}
+			writeError(writer, http.StatusConflict, fmt.Errorf("restart container: %s", message))
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if record.Status == "running" || record.Status == "paused" || record.Status == "restarting" {
+		stopOut, stopErrOut, stopErr := launchEngineAPICreatedContainer(executable, []string{
+			"stop", "--time", timeout.String(), record.ID,
+		})
+		if stopErr != nil {
+			message := strings.TrimSpace(stopErrOut)
+			if message == "" {
+				message = strings.TrimSpace(stopOut)
+			}
+			if message == "" {
+				message = stopErr.Error()
+			}
+			writeError(writer, http.StatusConflict, fmt.Errorf("stop container before secret-aware restart: %s", message))
+			return
+		}
+	}
+	configPath, configErr := state.EngineConfigPath(record.ID)
+	if configErr != nil {
+		writeError(writer, http.StatusConflict, configErr)
+		return
+	}
+	stdout, stderr, launchErr := launchEngineAPISecretAwareStart(executable, record, configPath,
+		record.Labels["io.boxr.image"], secretFiles, true)
 	if launchErr != nil {
 		message := strings.TrimSpace(stderr)
 		if message == "" {
@@ -1509,10 +1654,12 @@ func (s *Server) handleContainerStart(writer http.ResponseWriter, request *http.
 		writeError(writer, http.StatusInternalServerError, err)
 		return
 	}
-	stdout, stderr, launchErr := launchEngineAPICreatedContainer(executable, []string{
-		"run", "--config", configPath, "--image", image,
-		"--detach", "--internal-existing-id", record.ID,
-	})
+	secretFiles, hasSecrets, secretErr := s.cachedSecretDescriptorsForStart(record)
+	if secretErr != nil {
+		writeError(writer, http.StatusConflict, secretErr)
+		return
+	}
+	stdout, stderr, launchErr := launchEngineAPISecretAwareStart(executable, record, configPath, image, secretFiles, hasSecrets)
 	if launchErr != nil {
 		message := strings.TrimSpace(stderr)
 		if message == "" {
