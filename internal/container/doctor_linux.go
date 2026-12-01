@@ -206,8 +206,12 @@ func cgroupDiagnosticsAt(root string) []Diagnostic {
 		enabled[strings.TrimPrefix(controller, "+")] = true
 	}
 
-	missing := make([]string, 0, 2)
-	for _, controller := range []string{"cpu", "memory"} {
+	// Report every controller used by Boxr's resource-limit and statistics
+	// paths. A unified hierarchy alone does not imply that all four
+	// controllers are available or enabled for child cgroups.
+	controllers := []string{"cpu", "memory", "io", "pids"}
+	missing := make([]string, 0, len(controllers))
+	for _, controller := range controllers {
 		switch {
 		case !available[controller]:
 			missing = append(missing, controller+" (not available)")
@@ -216,9 +220,9 @@ func cgroupDiagnosticsAt(root string) []Diagnostic {
 		}
 	}
 	if len(missing) > 0 {
-		return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticWarn, Detail: "resource limits may be unavailable: " + strings.Join(missing, ", ")}}
+		return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticWarn, Detail: "resource controls may be unavailable: " + strings.Join(missing, ", ")}}
 	}
-	return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticOK, Detail: "CPU and memory controllers are available and delegated at the cgroup root"}}
+	return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticOK, Detail: "CPU, memory, I/O and PID controllers are available and delegated at the selected cgroup root"}}
 }
 
 // lsmDiagnostics reports host-level Linux Security Module availability without
