@@ -94,9 +94,13 @@ func TestCgroupDiagnosticsAtReportsControllerState(t *testing.T) {
 }
 
 func TestCgroupDiagnosticsAtReportsUnavailableFilesystem(t *testing.T) {
-	checks := cgroupDiagnosticsAt(filepath.Join(t.TempDir(), "missing"))
-	if len(checks) != 1 || checks[0].Status != DiagnosticWarn || !strings.Contains(checks[0].Detail, "not available") {
-		t.Fatalf("missing cgroup files = %#v, want warning", checks)
+	root := filepath.Join(t.TempDir(), "delegated-root")
+	checks := cgroupDiagnosticsAt(root)
+	if len(checks) != 1 || checks[0].Status != DiagnosticWarn ||
+		!strings.Contains(checks[0].Detail, root) ||
+		!strings.Contains(checks[0].Detail, "--io-weight") ||
+		!strings.Contains(checks[0].Detail, "--pids-limit") {
+		t.Fatalf("missing cgroup files = %#v, want the selected root and affected limits in warning", checks)
 	}
 }
 
