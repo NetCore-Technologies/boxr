@@ -243,23 +243,48 @@ func FuzzCleanArchiveName(f *testing.F) {
 	})
 }
 
-func TestExtractRejectsHardLinkToSymlink(t *testing.T) {
-	parent := t.TempDir()
-	archive := filepath.Join(parent, "hardlink-to-symlink.tar.gz")
-	writeTarGz(t, archive, []tarEntry{
-		{name: "real", kind: tar.TypeReg, body: "regular file"},
-		{name: "alias", kind: tar.TypeSymlink, link: "real"},
-		{name: "copy", kind: tar.TypeLink, link: "alias"},
-	})
-	destination := filepath.Join(parent, "rootfs")
-	if _, err := ExtractTarGz(archive, destination, Limits{}); err == nil {
-		t.Fatal("hard link to an archive symlink was accepted")
-	}
-	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-		t.Fatalf("destination was published after a rejected hard link: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(parent, "copy")); !os.IsNotExist(err) {
-		t.Fatalf("rejected hard link created a path outside the destination: %v", err)
+func TestExtractRejectsHardLinkToNonRegularEntry(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		entries []tarEntry
+	}{
+		{
+			name: "symlink source",
+			entries: []tarEntry{
+				{name: "real", kind: tar.TypeReg, body: "regular file"},
+				{name: "alias", kind: tar.TypeSymlink, link: "real"},
+				{name: "copy", kind: tar.TypeLink, link: "alias"},
+			},
+		},
+		{
+			name: "directory source",
+			entries: []tarEntry{
+				{name: "directory", kind: tar.TypeDir},
+				{name: "copy", kind: tar.TypeLink, link: "directory"},
+			},
+		},
+		{
+			name: "missing source",
+			entries: []tarEntry{
+				{name: "copy", kind: tar.TypeLink, link: "missing"},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parent := t.TempDir()
+			archive := filepath.Join(parent, "hardlink.tar.gz")
+			writeTarGz(t, archive, test.entries)
+			destination := filepath.Join(parent, "rootfs")
+			if _, err := ExtractTarGz(archive, destination, Limits{}); err == nil {
+				t.Fatal("hard link to a non-regular archive entry was accepted")
+			}
+			if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+				t.Fatalf("destination was published after a rejected hard link: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(parent, "copy")); !os.IsNotExist(err) {
+				t.Fatalf("rejected hard link created a path outside the destination: %v", err)
+			}
+		})
 	}
 }
 
