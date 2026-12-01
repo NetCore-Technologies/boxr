@@ -4741,7 +4741,9 @@ secrets:
 }
 
 func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
-	file := deploy.File{Services: map[string]deploy.Service{
+	file := deploy.File{
+		Version: 1,
+		Services: map[string]deploy.Service{
 		"api": {
 			Image:         "alpine:3.21",
 			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
