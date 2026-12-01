@@ -4671,11 +4671,11 @@ func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
 	file := deploy.File{
 		Version: 1,
 		Services: map[string]deploy.Service{
-		"api": {
-			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
-			SecretSources: []container.SecretSource{{Name: "db-password", Path: path}},
-		},
-	}}
+			"api": {
+				Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+				SecretSources: []container.SecretSource{{Name: "db-password", Path: path}},
+			},
+		}}
 	plan := deploy.Plan{ExecutionOrder: []string{"api"}}
 	if err := validateDeploymentSecretSources(file, plan); err != nil {
 		t.Fatalf("valid deployment secret source rejected: %v", err)
