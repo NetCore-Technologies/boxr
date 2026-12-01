@@ -1,11 +1,8 @@
 name: Code scanning alert inventory
 
 on:
-  workflow_run:
-    workflows:
-      - Push on main
-      - Code Quality: Push on main
-    types: [completed]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -14,7 +11,7 @@ permissions:
 jobs:
   inventory:
     name: Inventory open code scanning alerts
-    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Retrieve current open alerts
