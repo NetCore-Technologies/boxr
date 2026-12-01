@@ -164,6 +164,24 @@ The three community-facing learning issues are now represented in the roadmap an
 
 The guides are intentionally marked as draft learning material rather than proof of runtime security guarantees. The issues remain open for contributor verification and improvements.
 
+## Implementation progress — BX-0948 kernel capability discovery
+
+**Status: partially implemented on `main`.** The read-only `boxr doctor` checks now report whether the CPU, memory, I/O and PID cgroup v2 controllers are available and enabled for child cgroups at the selected cgroup root. Tests cover a fully delegated controller set and independent missing/unavailable cases for each controller. This improves diagnostics for `--cpus`, memory limits, `--io-weight` and `--pids-limit`.
+
+Remaining acceptance work: validate the diagnostics against real delegated cgroup v2 subtrees across supported distributions and service managers; add host-backed checks for namespace creation, OverlayFS and seccomp architecture support; distinguish unavailable optional capabilities from explicitly requested controls; and verify every diagnostic remains read-only.
+
+## Learning and contributor deliverables — BX-1001–BX-1003
+
+The three contributor issues have first-draft guides committed to `main` and linked from the README and the runtime walkthrough:
+
+| Roadmap ID | GitHub issue | Draft guide | Remaining acceptance work |
+|---|---|---|---|
+| BX-1001 | [#10](https://github.com/NetCore-Technologies/boxr/issues/10) | [Rootfs archive safety](docs/learning/rootfs-archive-safety.md) | Reproduce the exercises on a clean supported Go environment; verify each extraction guarantee against the code and tests; obtain contributor review. |
+| BX-1002 | [#9](https://github.com/NetCore-Technologies/boxr/issues/9) | [cgroup v2 delegation](docs/learning/cgroup-v2-delegation.md) | Validate the commands on a real delegated cgroup v2 host and document service-manager/distribution differences; obtain contributor review. |
+| BX-1003 | [#8](https://github.com/NetCore-Technologies/boxr/issues/8) | [PID and UTS namespace lab](docs/learning/pid-and-uts-namespaces.md) | Reproduce the lab on a clean Linux host with documented permissions and confirm host hostname/namespace state remains unchanged; obtain contributor review. |
+
+These are learning-documentation deliverables, not claims of new isolation guarantees. Issues #8–#10 remain open until real-host validation and review are complete.
+
 ## Definition of done
 
 A roadmap feature is delivered only when all applicable checks below pass:
