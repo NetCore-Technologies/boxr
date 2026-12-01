@@ -38,7 +38,7 @@ The namespace handles are kernel identifiers for the current process's namespace
 
 ## 2. Observe a private hostname and PID namespace
 
-Run a short-lived command inside Boxr:
+Run a bounded command inside Boxr. The final \`sleep\` keeps the workload alive briefly so you can inspect it from a second host terminal:
 
 ~~~bash
 sudo /tmp/boxr run --hostname boxr-lab -- /bin/sh -c '
@@ -50,12 +50,45 @@ sudo /tmp/boxr run --hostname boxr-lab -- /bin/sh -c '
   printf "Workload UTS namespace: "
   readlink /proc/self/ns/uts
   grep "^NSpid:" /proc/self/status
+  sleep 30
 '
 ~~~
 
 Compare the output with the host values from step 1. The container command should see the requested hostname and different PID/UTS namespace handles.
 
-Boxr creates a private PID namespace with a small helper acting as namespace PID 1. The workload shell is a child of that helper, so do not expect the shell's `$$` to be `1`. The `NSpid` field shows the kernel's PID mapping for the process.
+**Illustrative output** (the namespace inode and host PID vary by machine):
+
+~~~text
+Workload hostname: boxr-lab
+Workload shell PID: 2
+Workload PID namespace: pid:[402653xxxx]
+Workload UTS namespace: uts:[402653xxxx]
+NSpid: <host-workload-pid> 2
+~~~
+
+Boxr creates a private PID namespace with a small helper acting as namespace PID 1. The workload shell is a child of that helper, so do not expect the shell's \`$$\` to be \`1\`. The \`NSpid\` field shows the host-to-container PID mapping.
+
+While the workload is sleeping, open a second terminal on the host and inspect the helper and its child:
+
+~~~bash
+sudo ps -eo pid,ppid,args | grep '[b]oxr __boxr-init'
+~~~
+
+Use the first column of the matching helper row as \`HELPER_PID\`, then list the workload process:
+
+~~~bash
+sudo ps -o pid,ppid,args --ppid HELPER_PID
+~~~
+
+Use the first column of the shell row as \`WORKLOAD_HOST_PID\` and compare the host's view:
+
+~~~bash
+sudo readlink /proc/WORKLOAD_HOST_PID/ns/pid
+sudo readlink /proc/WORKLOAD_HOST_PID/ns/uts
+sudo grep '^NSpid:' /proc/WORKLOAD_HOST_PID/status
+~~~
+
+The host sees the workload under its host PID, while \`NSpid\` also reports the PID inside the new namespace. The namespace handle for the workload should differ from the host handles recorded in step 1.
 
 Check the host hostname again:
 
