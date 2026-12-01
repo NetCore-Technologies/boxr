@@ -4744,12 +4744,12 @@ func TestDeploymentPlanSecretSourcesMustMatchConfiguredNames(t *testing.T) {
 	file := deploy.File{
 		Version: 1,
 		Services: map[string]deploy.Service{
-		"api": {
-			Image:         "alpine:3.21",
-			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
-			SecretSources: []container.SecretSource{{Name: "other-secret", Path: "/tmp/private"}},
-		},
-	}}
+			"api": {
+				Image:         "alpine:3.21",
+				Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
+				SecretSources: []container.SecretSource{{Name: "other-secret", Path: "/tmp/private"}},
+			},
+		}}
 	if _, err := deploy.BuildPlan(file); err == nil ||
 		!strings.Contains(err.Error(), "does not match configured name") {
 		t.Fatalf("mismatched secret source names were accepted: %v", err)
