@@ -288,8 +288,8 @@ func (report SBOM) SPDX() SPDXDocument {
 		document.Packages = append(document.Packages, SPDXPackage{
 			SPDXID: id, Name: item.Name, VersionInfo: item.Version,
 			DownloadLocation: "NOASSERTION", FilesAnalyzed: false,
-			LicenseConcluded:   "NOASSERTION", LicenseDeclared: "NOASSERTION",
-			CopyrightText:      "NOASSERTION",
+			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION",
+			CopyrightText:    "NOASSERTION",
 			ExternalRefs: []SPDXExternalReference{{
 				ReferenceCategory: "PACKAGE-MANAGER",
 				ReferenceType:     "purl",
