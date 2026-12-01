@@ -25,6 +25,7 @@ type SBOM struct {
 	DirectoryCount int         `json:"directoryCount"`
 	SymlinkCount   int         `json:"symlinkCount"`
 	Entries        []SBOMEntry `json:"entries"`
+	Packages       []SBOMPackage `json:"packages"`
 }
 
 type SBOMEntry struct {
@@ -66,7 +67,21 @@ func GenerateSBOM(reference string, maxEntries int64) (SBOM, error) {
 		Architecture:  image.Arch,
 		Variant:       image.Variant,
 		Entries:       make([]SBOMEntry, 0),
+		Packages:      make([]SBOMPackage, 0),
+}
+	packageRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return SBOM{}, fmt.Errorf("open unpacked image root for package metadata: %w", err)
 	}
+	packages, packageErr := readImagePackages(packageRoot)
+	closeErr := packageRoot.Close()
+	if packageErr != nil {
+		return SBOM{}, fmt.Errorf("read image package metadata: %w", packageErr)
+	}
+	if closeErr != nil {
+		return SBOM{}, fmt.Errorf("close unpacked image root: %w", closeErr)
+	}
+	report.Packages = packages
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

@@ -152,6 +152,12 @@ This section records implementation evidence separately from the future-state fe
 
 Prior verification for this tranche includes Go 1.26 and 1.27 formatting, vet, race/coverage suites, the dedicated Landlock confinement integration test, bounded rootfs/Docker archive and subordinate-ID fuzzing, five cross-platform CLI builds, and a successful Go vulnerability scan. The Landlock integration test verifies denied writes outside the allowlist, successful writes inside an approved writable mount, and denied reads outside the container root. Every new `main` commit must still pass its own current-head CI and security workflows; historical verification is not a substitute for that evidence.
 
+## Implementation progress — BX-0950 standardized SBOMs
+
+**Status: partially implemented on `main`.** `boxr image sbom` supports native Boxr JSON, SPDX 2.3 JSON and CycloneDX 1.6 JSON. The verified image rootfs inventory is enriched with package identity, version and architecture from Debian dpkg status databases and Alpine APK installed databases; Alpine license and origin metadata are retained. Package databases are opened beneath the unpacked image root, symlinks and special files are rejected, reads are bounded, and package records are sorted for stable output. Tests cover both package formats, standard document structures, file checksums, missing databases and hostile symlink metadata paths.
+
+Remaining acceptance work: add RPM database support and package dependency/relationship enrichment, normalize declared license expressions, validate generated documents against the official SPDX/CycloneDX schemas, and add package-manager edge-case fixtures for real distribution images. This inventory is not a vulnerability scan and does not claim package ownership of individual files.
+
 ## Learning and contributor deliverables — BX-1001–BX-1003
 
 The three community-facing learning issues are now represented in the roadmap and have draft guides committed on `main`:

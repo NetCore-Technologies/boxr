@@ -2528,6 +2528,38 @@ func TestImageSBOMCommandReportsFileHashesAndPlatform(t *testing.T) {
 	}
 }
 
+func TestImageSBOMCommandSupportsSPDXAndCycloneDX(t *testing.T) {
+	t.Setenv("BOXR_IMAGE_DIR", filepath.Join(t.TempDir(), "images"))
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "app"), []byte("contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := imageStore.ImportRootFS(root, "demo:sbom-formats-cli"); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		format string
+		want   string
+	}{
+		{format: "spdx", want: `"spdxVersion": "SPDX-2.3"`},
+		{format: "cyclonedx", want: `"bomFormat": "CycloneDX"`},
+	} {
+		t.Run(test.format, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			if code := run([]string{"image", "sbom", "--format", test.format, "demo:sbom-formats-cli"}, &out, &errOut); code != 0 {
+				t.Fatalf("image sbom --format %s returned %d: %s", test.format, code, errOut.String())
+			}
+			if !strings.Contains(out.String(), test.want) {
+				t.Fatalf("%s output does not contain %q: %s", test.format, test.want, out.String())
+			}
+		})
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"image", "sbom", "--format", "unknown", "demo:sbom-formats-cli"}, &out, &errOut); code != 2 {
+		t.Fatalf("unknown SBOM format returned %d, want 2", code)
+	}
+}
+
 func TestRunRestrictedSecurityProfileCannotBeRelaxedByFlags(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := run([]string{
