@@ -98,6 +98,28 @@ func TestOpenSecretSourcesRejectsUnsafeFiles(t *testing.T) {
 	}
 }
 
+func TestOpenSecretSourceNoSymlinksRejectsParentDirectorySymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "token")
+	if err := os.WriteFile(secret, []byte("must-not-be-read"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil { t.Skipf("symlink unavailable: %v", err) }
+	file, err := openSecretSourceNoSymlinks(filepath.Join(root, "linked", "token"))
+	if err == nil { _ = file.Close(); t.Fatal("secret source traversal followed a symlinked parent directory") }
+}
+
+func TestOpenSecretSourceNoSymlinksOpensPrivateRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("secret"), 0600); err != nil { t.Fatal(err) }
+	file, err := openSecretSourceNoSymlinks(path)
+	if err != nil { t.Fatalf("open private secret: %v", err) }
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 { t.Fatalf("opened secret is not private and regular: %v %v", info, err) }
+	data, err := io.ReadAll(file)
+	if err != nil || string(data) != "secret" { t.Fatalf("secret content = %q, %v", data, err) }
+}
+
 func TestReadSecretDescriptorsRejectsUnsealedAndOversizedDescriptors(t *testing.T) {
 	unsealed, err := os.CreateTemp(t.TempDir(), "unsealed")
 	if err != nil {
