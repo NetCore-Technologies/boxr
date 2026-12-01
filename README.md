@@ -2,10 +2,13 @@
 
 # 📦 boxr
 
-**Linux containers, down to the kernel.**
+**A mini container engine in Go, built from scratch with Linux namespaces and cgroups.**
 
-A local, limited Docker Engine API is available through an owner-only Unix socket: run `boxr daemon` and point a compatible client at the printed `unix://` socket. The API surface includes ping, version, info, container create/start/stop/list/inspect/logs/stats/events, image pull/push/build/save/load/list/inspect/remove/prune, named and anonymous local-volume create/list/inspect/delete/prune, and managed bridge-network create/list/inspect/connect/disconnect/delete/prune operations, plus validated kill signals and safe removal of created/stopped containers. Some Docker `HostConfig.Mounts` options and full Docker API compatibility remain unsupported. The daemon also supports one remote TCP listener over mutually authenticated TLS; plaintext TCP is always rejected and every trusted client certificate grants full Engine API authority. Engine API save/load uses Docker archive format, while Boxr stores a flattened single-rootfs-layer image representation and does not preserve original Docker multi-layer build history. Engine API build accepts bounded local tar contexts and Boxr's single-stage Dockerfile subset; BuildKit, remote contexts and multi-stage builds remain unsupported. Container creation currently requires a verified image already present in the local image store. Docker-style `HostConfig.Binds` can mount an existing Boxr named or anonymous volume or a validated host path; structured mounts support only validated bind, pre-created volume and basic tmpfs types; unsupported mount options and automatic volume creation from image `Config.Volumes` remain rejected. See the [Engine API compatibility guide](docs/engine-api.md) for the endpoint list and current limitations.
+Follow the core container path in an afternoon; explore the optional subsystems when you want to go deeper.
 
+Boxr is a hands-on Linux learning project. It makes the mechanics behind container isolation visible in Go: process namespaces, cgroup v2 resource limits, and root-filesystem setup. It also contains more advanced experiments and tooling, so the afternoon-sized route is the core runtime path—not a claim that every package in the repository can be read in one sitting.
+
+[Explore how it works](docs/how-it-works.md) · [Start in under a minute](#quick-start-under-a-minute) · [See current limits](#what-this-is-not)
 [![CI](https://github.com/NetCore-Technologies/boxr/actions/workflows/ci.yml/badge.svg)](https://github.com/NetCore-Technologies/boxr/actions/workflows/ci.yml)
 [![Security](https://github.com/NetCore-Technologies/boxr/actions/workflows/security.yml/badge.svg)](https://github.com/NetCore-Technologies/boxr/actions/workflows/security.yml)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go)](https://go.dev/)
@@ -17,9 +20,53 @@ A local, limited Docker Engine API is available through an owner-only Unix socke
 
 ## What is boxr?
 
-boxr is a small, daemonless Linux container runtime built with Go, Linux namespaces and cgroup v2. It is designed to make the kernel primitives behind containers understandable while providing useful command workflows: root filesystem preparation, run configuration, named container records, resource inspection and reproducible release assets.
+Boxr is a Go container engine for learning how Linux containers work. It starts ordinary Linux processes with a more restricted view of the system, using kernel primitives directly rather than hiding the mechanics behind Docker, containerd or runc.
 
-It is an early-stage runtime and **not a hardened security boundary or Docker replacement**. Do not run untrusted workloads with boxr.
+The repository includes a broad set of optional experiments—storage, images, networking, deployment workflows and a limited Docker-compatible API. To learn the fundamentals, start with the smaller path through the CLI, process setup, cgroups and root filesystem handling:
+
+1. [How Boxr works](docs/how-it-works.md) — the complete startup sequence and kernel concepts.
+2. [cmd/boxr/main.go](cmd/boxr/main.go) — the CLI entry point and run command dispatch.
+3. [internal/container/run.go](internal/container/run.go) — the container launch path.
+4. [internal/container/cgroup.go](internal/container/cgroup.go) — cgroup v2 resource controls.
+5. [internal/container/mounts.go](internal/container/mounts.go) and [internal/rootfs/archive.go](internal/rootfs/archive.go) — filesystem setup and safe rootfs extraction.
+
+## Quick start under a minute
+
+Requirements: Linux for container execution, Go 1.26 or newer, and a shell.
+
+~~~bash
+git clone https://github.com/NetCore-Technologies/boxr.git
+cd boxr
+
+# Check the CLI and inspect a safe execution plan.
+go run ./cmd/boxr version
+go run ./cmd/boxr run --dry-run --name demo -- /bin/echo hello
+~~~
+
+The dry run validates and prints the plan; it does not create a container record or start a process. The first go run may download Go modules, so the under-a-minute path assumes a working Go toolchain and available dependencies.
+
+To launch a real Linux process in Boxr's namespaces, use a host with the required privileges (root or an appropriate delegated capability set):
+
+~~~bash
+sudo go run ./cmd/boxr run --hostname boxr-demo -- /bin/echo "hello from Boxr"
+~~~
+
+For rootfs, image, networking and lifecycle workflows, continue with the examples below and the [feature matrix](docs/FEATURE_MATRIX.md).
+
+## How it works
+
+- **Namespaces provide isolation.** Boxr creates new Linux namespaces for the process and its view of selected kernel resources. The runtime uses PID, UTS, mount and IPC namespaces, with network and user namespaces enabled by the selected options.
+- **cgroups v2 control resources.** The host-side launcher creates and configures the container's cgroup before releasing the child process. Supported controls include memory, CPU, I/O weight and process-count limits.
+- **The filesystem is prepared before the workload starts.** Boxr makes mount propagation private, prepares the requested root filesystem and mounts, optionally uses OverlayFS for a writable layer, and changes the process root when a rootfs is supplied.
+
+The ordering matters: the workload must not run before the requested cgroup settings and filesystem setup have been applied. The [runtime walkthrough](docs/how-it-works.md) explains the sequence and the host-kernel prerequisites.
+
+## What this is not
+
+- **Not an OCI Runtime Specification implementation.** Boxr supports selected image formats and registry/archive workflows in documented subsets, but that is not the same as implementing the OCI runtime contract.
+- **Not a drop-in Docker or Podman replacement.** Some Docker-style commands and Engine API endpoints exist, but compatibility is deliberately incomplete. See the [Engine API guide](docs/engine-api.md).
+- **Not production software or a hardened security boundary.** Do not use Boxr to run untrusted workloads or to protect a host from hostile code. Kernel configuration, privileges and host policy still matter.
+
 
 ## Capabilities
 
@@ -74,7 +121,7 @@ make verify      # formatting, vet, race tests and five cross-builds
 make clean       # remove generated files
 ```
 
-## Quick start
+## Full runtime walkthrough
 
 Container execution requires Linux and the necessary namespace permissions. Root or a delegated set of capabilities is usually required.
 
