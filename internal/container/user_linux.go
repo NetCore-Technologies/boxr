@@ -327,11 +327,11 @@ func parseContainerID(value string) (int, error) {
 			return 0, fmt.Errorf("identity %q is not an unsigned integer", value)
 		}
 	}
-	parsed, err := strconv.ParseUint(value, 10, strconv.IntSize)
-	if err != nil || parsed > uint64(^uint32(0)) {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || uint64(parsed) > uint64(^uint32(0)) {
 		return 0, fmt.Errorf("invalid numeric identity %q", value)
 	}
-	return int(parsed), nil
+	return parsed, nil
 }
 
 func equalIntSlices(left, right []int) bool {
