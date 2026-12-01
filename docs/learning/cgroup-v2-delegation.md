@@ -32,6 +32,8 @@ cat /sys/fs/cgroup/cgroup.subtree_control
 
 On a unified cgroup v2 host, the filesystem type is normally reported as `cgroup2fs`. The exact controller list depends on the kernel and host service manager.
 
+Boxr's read-only doctor checks four controller families used by its limits and stats paths: `cpu`, `memory`, `io` and `pids`. It reports both controller availability and whether each is enabled for child cgroups at the selected root. A clean cgroup v2 mount with only some controllers delegated is not a fully ready resource-control environment.
+
 - `cgroup.controllers` lists controllers available to be enabled for child cgroups at that location.
 - `cgroup.subtree_control` lists controllers currently enabled for child cgroups.
 - `/proc/self/cgroup` shows the calling process's cgroup membership.
