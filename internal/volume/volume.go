@@ -677,7 +677,7 @@ func publishCopyUpTree(source string, destinationRoot *os.Root) error {
 	syncErr := directory.Sync()
 	closeErr := directory.Close()
 	if syncErr != nil || closeErr != nil {
-		return errors.Join(fmt.Errorf("sync copied-up volume",), syncErr, closeErr, rollback())
+		return errors.Join(fmt.Errorf("sync copied-up volume"), syncErr, closeErr, rollback())
 	}
 	return nil
 }

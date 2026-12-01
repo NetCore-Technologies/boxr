@@ -172,6 +172,90 @@ func TestCreateRejectsInvalidLabels(t *testing.T) {
 	}
 }
 
+func TestCopyUpFromRootFSPublishesRootedTree(t *testing.T) {
+	useTempData(t)
+	volume, err := Create("copyup-data", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "opt", "app")
+	if err := os.MkdirAll(filepath.Join(source, "nested"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "nested", "payload.txt"), []byte("copy-up payload"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nested/payload.txt", filepath.Join(source, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CopyUpFromRootFS(volume.Name, root, "/opt/app"); err != nil {
+		t.Fatalf("CopyUpFromRootFS: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(volume.Path, "nested", "payload.txt"))
+	if err != nil || string(content) != "copy-up payload" {
+		t.Fatalf("copied file = %q, %v", content, err)
+	}
+	link, err := os.Readlink(filepath.Join(volume.Path, "current"))
+	if err != nil || link != "nested/payload.txt" {
+		t.Fatalf("copied symlink = %q, %v", link, err)
+	}
+	info, err := os.Stat(filepath.Join(volume.Path, "nested"))
+	if err != nil || info.Mode().Perm() != 0750 {
+		t.Fatalf("copied directory mode = %v, %v", info, err)
+	}
+}
+
+func TestCopyUpFromRootFSRejectsSymlinkedMountTargetComponents(t *testing.T) {
+	useTempData(t)
+	volume, err := Create("copyup-symlink", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "opt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := CopyUpFromRootFS(volume.Name, root, "/opt/app"); err == nil {
+		t.Fatal("copy-up followed a symlinked image mount target")
+	}
+	entries, err := os.ReadDir(volume.Path)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("rejected copy-up modified the target volume: %v %v", entries, err)
+	}
+}
+
+func TestCopyUpFromRootFSLeavesNonEmptyVolumeUntouched(t *testing.T) {
+	useTempData(t)
+	volume, err := Create("copyup-existing", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(volume.Path, "existing"), []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "opt", "app")
+	if err := os.MkdirAll(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "new"), []byte("must not replace"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyUpFromRootFS(volume.Name, root, "/opt/app"); err != nil {
+		t.Fatalf("copy-up non-empty volume: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(volume.Path, "new")); !os.IsNotExist(err) {
+		t.Fatalf("copy-up modified non-empty volume: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(volume.Path, "existing"))
+	if err != nil || string(content) != "preserve" {
+		t.Fatalf("existing volume content = %q, %v", content, err)
+	}
+}
+
 func TestCreateAnonymousVolumePersistsAnonymousIdentity(t *testing.T) {
 	useTempData(t)
 	created, err := CreateAnonymous(map[string]string{"purpose": "engine-api"})
