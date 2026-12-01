@@ -977,5 +977,5 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 948. read-only Linux OverlayFS diagnostics report kernel registration without claiming mount permission or backing-filesystem compatibility
 949. read-only Linux seccomp diagnostics verify the current architecture backend and required kill_process errno and allow kernel actions
 950. image SBOM enriches verified rootfs inventories from Debian dpkg and Alpine APK package databases without following symlinks
-951. image SBOM exports SPDX 2.3 and CycloneDX 1.6 JSON alongside native Boxr filesystem inventories
+951. image SBOM exports SPDX 2.3 and CycloneDX 1.7 JSON alongside native Boxr filesystem inventories
 
