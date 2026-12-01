@@ -1,10 +1,10 @@
-# Boxr 1,000-feature product roadmap
+# Boxr 1,003-capability product roadmap
 
 Boxr's product goal is to become a production-grade, Docker-compatible container platform that is safer by default, faster to operate, easier to automate and more transparent to run. The target is not feature count alone: every capability must have a defined contract, secure defaults, observable behavior, automated tests and usable documentation.
 
 ## How the 1,000-feature catalogue is counted
 
-The baseline capability catalogue contained **938 numbered entries**. This roadmap contributes **62 individually scoped capabilities** (BX-0939 through BX-1000), defining exactly **1,000 distinct product capabilities**. Delivered roadmap capabilities are mirrored into [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md), rather than counted twice. On `latest/development`, BX-0947 is now recorded in the implemented inventory, which contains **947 numbered capabilities**, with **53 roadmap capabilities** still outside that inventory. The feature matrix is an inventory, not proof that every entry is production-complete. A feature is only marked delivered after its implementation, tests, security review, documentation and CI evidence are present.
+The baseline capability catalogue contained **938 numbered entries**. The original roadmap added 62 capabilities (BX-0939 through BX-1000); three contributor-facing learning capabilities have now been added (BX-1001 through BX-1003), for **65 individually scoped roadmap capabilities and 1,003 numbered product capabilities** in total. Delivered roadmap capabilities are mirrored into [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md), rather than counted twice. On `main`, the implemented inventory contains **947 numbered capabilities** (through BX-0947), leaving **56 roadmap capabilities** (BX-0948 through BX-1003) outside that inventory. The feature matrix is an inventory, not proof that every entry is production-complete. A feature is only marked delivered after its implementation, tests, security review, documentation and CI evidence are present.
 
 ## Product principles
 
@@ -27,6 +27,7 @@ The baseline capability catalogue contained **938 numbered entries**. This roadm
 | D. BuildKit-class workflow | BX-0971–BX-0980 | P1 | Reproducible multi-platform builds, safe secret mounts and verified caches are supported |
 | E. Cluster orchestration | BX-0981–BX-0990 | P2 | HA scheduling, safe rollout, node maintenance and restore have conformance tests |
 | F. Platform and governance | BX-0991–BX-1000 | P2 | Stable APIs, identity, policy and fleet integrations are production-operable |
+| G. Learning and contributor experience | BX-1001–BX-1003 | P1 | New contributors can reproduce core kernel concepts and safely work on archive, cgroup and namespace code |
 
 ## Roadmap features
 
@@ -110,6 +111,16 @@ The baseline capability catalogue contained **938 numbered entries**. This roadm
 ## F. Platform, governance and extensibility
 
 **Priority:** P2 · **Outcome:** Provide an auditable control plane and integration surface for teams.
+## G. Learning and contributor experience
+
+**Priority:** P1 · **Outcome:** Make the implementation easier to understand, verify and contribute to without weakening its security model.
+
+- **BX-1001 — Annotated rootfs archive safety walkthrough** covering path traversal, symlink escapes, duplicate archive entries, special files, extraction staging and the existing test contract. Tracked by [issue #10](https://github.com/NetCore-Technologies/boxr/issues/10).
+- **BX-1002 — cgroup v2 delegation guide and diagnostics** explaining the unified hierarchy, controller availability, delegated subtrees, read-only host inspection and common permission failures. Tracked by [issue #9](https://github.com/NetCore-Technologies/boxr/issues/9).
+- **BX-1003 — Reproducible PID and UTS namespace learning lab** with bounded Linux commands, host/container observation steps, explicit privilege prerequisites and cleanup. Tracked by [issue #8](https://github.com/NetCore-Technologies/boxr/issues/8).
+
+These items are documentation-and-test deliverables. They do not claim new runtime isolation guarantees; each must accurately describe the code and kernel prerequisites that exist at the time it is completed.
+
 
 - **BX-0991 — Versioned gRPC control API with streaming lifecycle events and compatibility guarantees.**
 - **BX-0992 — OIDC and SAML single sign-on with MFA-aware session policy and just-in-time provisioning.**
@@ -154,5 +165,5 @@ A roadmap feature is delivered only when all applicable checks below pass:
 
 ## Immediate implementation order
 
-Work begins with the P0 security foundation and verified CodeQL remediation, then continues through the highest-risk compatibility and lifecycle gaps. Dependency updates must keep the Go version matrix aligned with the module's declared minimum. The default branch is not changed by this roadmap; implementation is performed on the existing `latest/development` branch.
+Work proceeds directly on the existing `main` branch. First remediate verified CodeQL findings and CI failures, prioritizing path handling, archive extraction, symlink traversal, privilege boundaries and secret lifecycle. Then close the remaining P0 acceptance gaps before advancing the highest-risk OCI/API compatibility and lifecycle work. Contributor learning deliverables BX-1001 through BX-1003 should land alongside the corresponding security tests and implementation documentation. Dependency updates must keep the Go version matrix aligned with the module's declared minimum. No additional working branch or pull request is part of this workflow.
 
