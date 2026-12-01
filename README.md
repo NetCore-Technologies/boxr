@@ -9,10 +9,7 @@ Follow the core container path in an afternoon; explore the optional subsystems 
 Boxr is a hands-on Linux learning project. It makes the mechanics behind container isolation visible in Go: process namespaces, cgroup v2 resource limits, and root-filesystem setup. It also contains more advanced experiments and tooling, so the afternoon-sized route is the core runtime path—not a claim that every package in the repository can be read in one sitting.
 
 [Explore how it works](docs/how-it-works.md) · [Start in under a minute](#quick-start-under-a-minute) · [See current limits](#what-this-is-not)
-[![CI](https://github.com/NetCore-Technologies/boxr/actions/workflows/ci.yml/badge.svg)](https://github.com/NetCore-Technologies/boxr/actions/workflows/ci.yml)
-[![Security](https://github.com/NetCore-Technologies/boxr/actions/workflows/security.yml/badge.svg)](https://github.com/NetCore-Technologies/boxr/actions/workflows/security.yml)
-[![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go)](https://go.dev/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 
 [Project website](https://netcore-technologies.github.io/boxr/) · [Releases](https://github.com/NetCore-Technologies/boxr/releases) · [Feature matrix](docs/FEATURE_MATRIX.md)
 
