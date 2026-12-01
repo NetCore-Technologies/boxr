@@ -684,6 +684,7 @@ func resolveDockerSymlinkTarget(parent, linkTarget string, remaining []string) (
 	}
 	return resolved, nil
 }
+
 const maxDockerArchiveSymlinks = 40
 
 func resolveDockerOverlayPath(lowerRoot, upperRoot, relative string) (string, string, os.FileInfo, error) {
