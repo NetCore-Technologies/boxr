@@ -188,9 +188,14 @@ func cgroupDiagnostics() []Diagnostic {
 }
 
 func cgroupDiagnosticsAt(root string) []Diagnostic {
-	controllersBytes, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
+	controllersPath := filepath.Join(root, "cgroup.controllers")
+	controllersBytes, err := os.ReadFile(controllersPath)
 	if err != nil {
-		return []Diagnostic{{Name: "cgroup v2", Status: DiagnosticWarn, Detail: "unified cgroup v2 is not available at /sys/fs/cgroup; --memory and --cpus cannot be used"}}
+		return []Diagnostic{{
+			Name:   "cgroup v2",
+			Status: DiagnosticWarn,
+			Detail: fmt.Sprintf("cannot inspect cgroup v2 controllers at %s: %v; --memory, --cpus, --io-weight and --pids-limit cannot be verified", root, err),
+		}}
 	}
 	available := make(map[string]bool)
 	for _, controller := range strings.Fields(string(controllersBytes)) {
