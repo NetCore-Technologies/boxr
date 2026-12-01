@@ -12,6 +12,12 @@ For a first read, follow one boxr run from the CLI into the runtime:
 4. Read [internal/container/mounts.go](../internal/container/mounts.go) and [internal/rootfs/archive.go](../internal/rootfs/archive.go): mount setup and safe filesystem preparation.
 
 You do not need to understand the image store, Docker-compatible API, deployment planner, managed networks or volume tooling to understand this core path. Treat those as separate deep dives.
+
+## Hands-on labs
+
+- [PID and UTS namespaces](learning/pid-and-uts-namespaces.md) — compare host and workload process/hostname views.
+- [cgroup v2 delegation](learning/cgroup-v2-delegation.md) — inspect controllers and apply bounded CPU, memory and task limits.
+- [Rootfs archive safety](learning/rootfs-archive-safety.md) — pack, inspect and safely extract a small root filesystem.
 ## Run lifecycle
 
 When a user runs `boxr run --memory 256m --cpus 1 --name worker -- /bin/sh`, the host-side CLI:
