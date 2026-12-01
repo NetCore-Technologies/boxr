@@ -429,6 +429,9 @@ func addDockerArchiveDirectoryContentsExcluding(lowerPath, upperPath, archiveNam
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if !validDockerPathComponent(name) {
+			return fmt.Errorf("OverlayFS child name %q is not a local path component", name)
+		}
 		child := children[name]
 		archiveName := path.Join(archiveName, name)
 		if _, skip := excludedDockerArchivePath(archiveName, excluded); skip {
@@ -597,6 +600,9 @@ func dockerOverlayChildren(lowerDir, upperDir string) (map[string]dockerArchiveC
 		}
 		for _, entry := range entries {
 			name := entry.Name()
+			if !validDockerPathComponent(name) {
+				return nil, fmt.Errorf("upper-layer entry name %q is not a local path component", name)
+			}
 			entryPath := filepath.Join(upperDir, name)
 			info, err := entry.Info()
 			if err != nil {
@@ -621,6 +627,9 @@ func dockerOverlayChildren(lowerDir, upperDir string) (map[string]dockerArchiveC
 		}
 		for _, entry := range entries {
 			name := entry.Name()
+			if !validDockerPathComponent(name) {
+				return nil, fmt.Errorf("lower-layer entry name %q is not a local path component", name)
+			}
 			if _, deleted := whiteouts[name]; deleted {
 				continue
 			}
@@ -634,6 +643,37 @@ func dockerOverlayChildren(lowerDir, upperDir string) (map[string]dockerArchiveC
 	return children, nil
 }
 
+// resolveDockerSymlinkTarget normalizes untrusted symlink targets component by
+// component. It allows .. only while the result remains inside the container root.
+func resolveDockerSymlinkTarget(parent, linkTarget string, remaining []string) (string, error) {
+	capacity := len(remaining) + 4
+	stack := make([]string, 0, capacity)
+	if !path.IsAbs(linkTarget) && parent != "" {
+		for _, component := range strings.Split(parent, "/") {
+			if !validDockerPathComponent(component) { return "", fmt.Errorf("invalid symlink parent") }
+			stack = append(stack, component)
+		}
+	}
+	for _, component := range strings.Split(strings.TrimPrefix(linkTarget, "/"), "/") {
+		switch component {
+		case "", ".":
+			continue
+		case "..":
+			if len(stack) == 0 { return "", fmt.Errorf("target escapes the container root") }
+			stack = stack[:len(stack)-1]
+		default:
+			if !validDockerPathComponent(component) { return "", fmt.Errorf("target contains an invalid path component") }
+			stack = append(stack, component)
+		}
+	}
+	for _, component := range remaining {
+		if !validDockerPathComponent(component) { return "", fmt.Errorf("remaining path contains an invalid component") }
+		stack = append(stack, component)
+	}
+	resolved := strings.Join(stack, "/")
+	if len(resolved) > maxDockerArchivePath { return "", fmt.Errorf("resolved symlink target exceeds %d bytes", maxDockerArchivePath) }
+	return resolved, nil
+}
 const maxDockerArchiveSymlinks = 40
 
 func resolveDockerOverlayPath(lowerRoot, upperRoot, relative string) (string, string, os.FileInfo, error) {
@@ -649,6 +689,9 @@ func resolveDockerOverlayPathWithSymlinks(lowerRoot, upperRoot, relative string,
 	}
 	if len(relative) > maxDockerArchivePath {
 		return "", "", nil, fmt.Errorf("resolved container path exceeds %d bytes", maxDockerArchivePath)
+	}
+	if relative != "" && !filepath.IsLocal(filepath.FromSlash(relative)) {
+		return "", "", nil, fmt.Errorf("resolved container path must be local to the container root")
 	}
 	lowerInfo, err := os.Stat(lowerRoot)
 	if err != nil || !lowerInfo.IsDir() {
@@ -679,6 +722,9 @@ func resolveDockerOverlayPathWithSymlinks(lowerRoot, upperRoot, relative string,
 	singleRoot := upperRoot != "" && filepath.Clean(lowerRoot) == filepath.Clean(upperRoot)
 	parts := strings.Split(relative, "/")
 	for index, name := range parts {
+		if !validDockerPathComponent(name) {
+			return "", "", nil, fmt.Errorf("resolved container path contains a non-local component")
+		}
 		var lowerChild, upperChild string
 		var lowerEntryInfo, upperEntryInfo os.FileInfo
 		if upperCurrent != "" && !singleRoot {
@@ -729,21 +775,9 @@ func resolveDockerOverlayPathWithSymlinks(lowerRoot, upperRoot, relative string,
 				return "", "", nil, fmt.Errorf("container symlink %q has an invalid target", name)
 			}
 			parent := strings.Join(parts[:index], "/")
-			var target string
-			if path.IsAbs(linkTarget) {
-				target = strings.TrimPrefix(path.Clean(linkTarget), "/")
-			} else {
-				target = path.Clean(path.Join(parent, linkTarget))
-			}
-			remaining := strings.Join(parts[index+1:], "/")
-			if remaining != "" {
-				target = path.Join(target, remaining)
-			}
-			if target == "." {
-				target = ""
-			}
-			if target == ".." || strings.HasPrefix(target, "../") {
-				return "", "", nil, fmt.Errorf("container symlink %q escapes the container root", name)
+			target, targetErr := resolveDockerSymlinkTarget(parent, linkTarget, parts[index+1:])
+			if targetErr != nil {
+				return "", "", nil, fmt.Errorf("container symlink %q: %w", name, targetErr)
 			}
 			return resolveDockerOverlayPathWithSymlinks(lowerRoot, upperRoot, target, symlinkDepth+1)
 		}
@@ -770,16 +804,23 @@ func resolveDockerOverlayPathWithSymlinks(lowerRoot, upperRoot, relative string,
 }
 
 func dockerOverlayWhiteouts(upperDir, name string) (bool, error) {
+	if !validDockerPathComponent(name) {
+		return false, fmt.Errorf("OverlayFS lookup name %q is not a local path component", name)
+	}
 	entries, err := readOverlayDirectory(upperDir)
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
+		entryName := entry.Name()
+		if !validDockerPathComponent(entryName) {
+			return false, fmt.Errorf("OverlayFS entry name %q is not a local path component", entryName)
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return false, err
 		}
-		target, whiteout := overlayWhiteout(filepath.Join(upperDir, entry.Name()), entry, info)
+		target, whiteout := overlayWhiteout(filepath.Join(upperDir, entryName), entry, info)
 		if whiteout && target == name {
 			return true, nil
 		}
@@ -884,6 +925,9 @@ func validateDockerArchiveNoOverwrite(sourceRoot, lowerRoot, upperRoot, destinat
 		if err != nil {
 			return err
 		}
+		if relative != "." && !filepath.IsLocal(relative) {
+			return fmt.Errorf("archive source path %q is not local", relative)
+		}
 		target := path.Join(destination, filepath.ToSlash(relative))
 		_, _, existingInfo, err := resolveDockerOverlayPath(lowerRoot, upperRoot, target)
 		if errors.Is(err, os.ErrNotExist) {
@@ -932,6 +976,9 @@ func validateDockerArchiveUploadTree(root string) error {
 		relative, err := filepath.Rel(root, current)
 		if err != nil {
 			return err
+		}
+		if relative != "." && !filepath.IsLocal(relative) {
+			return fmt.Errorf("archive upload path %q is not local", relative)
 		}
 		if len(filepath.ToSlash(relative)) > maxDockerArchivePath {
 			return fmt.Errorf("archive path exceeds %d bytes", maxDockerArchivePath)
@@ -991,8 +1038,15 @@ func mergeDockerArchiveDirectory(sourceDir string, root *os.Root, destination st
 		return err
 	}
 	for _, entry := range entries {
-		sourcePath := filepath.Join(sourceDir, entry.Name())
-		destinationPath := path.Join(destination, entry.Name())
+		name := entry.Name()
+		if !validDockerPathComponent(name) {
+			return fmt.Errorf("archive source entry %q is not a local path component", name)
+		}
+		if destination != "" && !filepath.IsLocal(filepath.FromSlash(destination)) {
+			return fmt.Errorf("archive destination %q is not local", destination)
+		}
+		sourcePath := filepath.Join(sourceDir, name)
+		destinationPath := path.Join(destination, name)
 		info, err := os.Lstat(sourcePath)
 		if err != nil {
 			return err
@@ -1004,7 +1058,7 @@ func mergeDockerArchiveDirectory(sourceDir string, root *os.Root, destination st
 		if parent == "." {
 			parent = ""
 		}
-		whiteout := path.Join(parent, ".wh."+entry.Name())
+		whiteout := path.Join(parent, ".wh."+name)
 		if _, err := root.Lstat(filepath.FromSlash(whiteout)); err == nil {
 			if err := root.RemoveAll(filepath.FromSlash(whiteout)); err != nil {
 				return fmt.Errorf("remove OverlayFS whiteout for %q: %w", destinationPath, err)

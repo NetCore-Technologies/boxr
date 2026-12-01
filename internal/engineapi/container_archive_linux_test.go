@@ -64,6 +64,32 @@ func TestDockerArchivePathFlags(t *testing.T) {
 	}
 }
 
+func TestDockerArchivePathComponentRejectsTraversal(t *testing.T) {
+	for _, name := range []string{"", ".", "..", "../escape", "a/b", "a\\\\b", "nul\\x00byte"} {
+		if validDockerPathComponent(name) { t.Errorf("unsafe path component %q accepted", name) }
+	}
+	for _, name := range []string{"app", ".wh.file", "cache-data", "file.name"} {
+		if !validDockerPathComponent(name) { t.Errorf("safe path component %q rejected", name) }
+	}
+}
+
+func TestResolveDockerSymlinkTargetNormalizesWithoutEscapingRoot(t *testing.T) {
+	tests := []struct { name, parent, target, want string; remaining []string; wantErr bool }{
+		{name: "relative parent", parent: "opt/app", target: "../shared", remaining: []string{"data"}, want: "opt/shared/data"},
+		{name: "absolute container target", parent: "opt/app", target: "/usr/bin", remaining: []string{"tool"}, want: "usr/bin/tool"},
+		{name: "dot components", parent: "opt", target: "./app/../bin", want: "opt/bin"},
+		{name: "escape", parent: "opt", target: "../../host", wantErr: true},
+		{name: "invalid component", parent: "opt", target: "bad/name", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := resolveDockerSymlinkTarget(test.parent, test.target, test.remaining)
+			if (err != nil) != test.wantErr { t.Fatalf("error = %v, wantErr %v", err, test.wantErr) }
+			if !test.wantErr && got != test.want { t.Fatalf("target = %q, want %q", got, test.want) }
+		})
+	}
+}
+
 func TestDockerArchiveResolveFollowsInRootSymlinks(t *testing.T) {
 	lower := t.TempDir()
 	upper := t.TempDir()

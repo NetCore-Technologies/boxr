@@ -102,6 +102,10 @@ func scanDockerOverlayChanges(lower, upper string) ([]dockerFilesystemChange, er
 	return result, nil
 }
 
+func validDockerPathComponent(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\\\\x00") && filepath.IsLocal(name) && filepath.Base(name) == name
+}
 func walkDockerOverlayChanges(lower, upper, relative string, changes map[string]int, visited *int, depth int) error {
 	if depth > maxDockerDiffDepth {
 		return fmt.Errorf("container filesystem exceeds maximum diff depth %d", maxDockerDiffDepth)
@@ -113,12 +117,19 @@ func walkDockerOverlayChanges(lower, upper, relative string, changes map[string]
 
 	upperNames := make(map[string]struct{}, len(upperEntries))
 	for _, entry := range upperEntries {
-		upperNames[entry.Name()] = struct{}{}
+		name := entry.Name()
+		if !validDockerPathComponent(name) {
+			return fmt.Errorf("upper OverlayFS entry %q is not a local path component", name)
+		}
+		upperNames[name] = struct{}{}
 	}
 	whiteouts := make(map[string]struct{})
 	opaque := overlayDirectoryOpaque(upper)
 	for _, entry := range upperEntries {
 		name := entry.Name()
+		if !validDockerPathComponent(name) {
+			return fmt.Errorf("upper OverlayFS entry %q is not a local path component", name)
+		}
 		upperPath := filepath.Join(upper, name)
 		if name == ".wh..wh..opq" && isOverlayOpaqueMarker(entry) {
 			opaque = true
@@ -130,6 +141,9 @@ func walkDockerOverlayChanges(lower, upper, relative string, changes map[string]
 		}
 		whiteoutName, whiteout := overlayWhiteout(upperPath, entry, info)
 		if whiteout {
+			if !validDockerPathComponent(whiteoutName) {
+				return fmt.Errorf("OverlayFS whiteout target %q is not a local path component", whiteoutName)
+			}
 			if lower != "" {
 				lowerPath := filepath.Join(lower, whiteoutName)
 				if _, statErr := os.Lstat(lowerPath); statErr == nil {
@@ -182,6 +196,9 @@ func walkDockerOverlayChanges(lower, upper, relative string, changes map[string]
 		}
 		for _, entry := range lowerEntries {
 			name := entry.Name()
+			if !validDockerPathComponent(name) {
+				return fmt.Errorf("lower OverlayFS entry %q is not a local path component", name)
+			}
 			if _, present := upperNames[name]; present {
 				continue
 			}
@@ -245,10 +262,13 @@ func readOverlayDirectory(path string) ([]fs.DirEntry, error) {
 
 func overlayWhiteout(path string, entry fs.DirEntry, info fs.FileInfo) (string, bool) {
 	name := entry.Name()
+	if !validDockerPathComponent(name) {
+		return "", false
+	}
 	if strings.HasPrefix(name, ".wh.") && name != ".wh..wh..opq" &&
 		info.Mode().IsRegular() && info.Size() == 0 {
 		target := strings.TrimPrefix(name, ".wh.")
-		if target != "" && target != "." && target != ".." {
+		if validDockerPathComponent(target) {
 			return target, true
 		}
 	}
@@ -314,6 +334,9 @@ func appendDeletedDockerTree(root, relative string, changes map[string]int, visi
 		}
 		relativeDepth := 0
 		if rel != "." {
+			if !filepath.IsLocal(rel) {
+				return fmt.Errorf("deleted OverlayFS path %q is not local", rel)
+			}
 			relativeDepth = strings.Count(filepath.ToSlash(rel), "/") + 1
 		}
 		if baseDepth+relativeDepth > maxDockerDiffDepth {
