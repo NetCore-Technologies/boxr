@@ -145,7 +145,8 @@ func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File
 			return nil, fmt.Errorf("secret source %d: %w", index+1, err)
 		}
 		if source.Path == "" || strings.TrimSpace(source.Path) != source.Path ||
-			strings.ContainsRune(source.Path, '\x00') || !filepath.IsAbs(source.Path) {
+			strings.ContainsRune(source.Path, '\x00') || !filepath.IsAbs(source.Path) ||
+			filepath.Clean(source.Path) != source.Path || !filepath.IsLocal(filepath.Base(source.Path)) {
 			closeFiles()
 			return nil, fmt.Errorf("secret %q source path must be an absolute path without surrounding whitespace or NUL", source.Name)
 		}
@@ -173,7 +174,7 @@ func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File
 			closeFiles()
 			return nil, fmt.Errorf("open secret %q without following symlinks: %w", source.Name, err)
 		}
-		sourceFile := os.NewFile(uintptr(fd), source.Path)
+		sourceFile := os.NewFile(uintptr(fd), "boxr-secret-source")
 		if sourceFile == nil {
 			_ = unix.Close(fd)
 			closeFiles()
@@ -223,7 +224,7 @@ func createSealedSecretMemfd(name string, data []byte) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memfd_create: %w", err)
 	}
-	file := os.NewFile(uintptr(fd), "boxr-secret-"+name)
+	file := os.NewFile(uintptr(fd), "boxr-secret")
 	if file == nil {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("wrap memfd descriptor")

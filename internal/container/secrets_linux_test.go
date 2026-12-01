@@ -80,6 +80,7 @@ func TestOpenSecretSourcesRejectsUnsafeFiles(t *testing.T) {
 		"oversized":     {Name: "payload", Path: largePath},
 		"directory":     {Name: "payload", Path: directory},
 		"relative path": {Name: "payload", Path: "relative-secret"},
+		"unclean path":  {Name: "payload", Path: directory + string(filepath.Separator) + "." + string(filepath.Separator) + "private"},
 		"empty path":    {Name: "payload", Path: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
