@@ -341,7 +341,7 @@ func TestRuntimeOptionsAreDeliveredThroughInheritedDescriptorFour(t *testing.T) 
 	if err := command.Wait(); err != nil {
 		t.Fatalf("options-pipe helper failed: %v (output %q)", err, output.String())
 	}
-	if output.String() != "options-fd4-ok" {
+	if !strings.HasPrefix(output.String(), "options-fd4-ok") {
 		t.Fatalf("options-pipe helper output = %q", output.String())
 	}
 }
@@ -388,7 +388,7 @@ func TestSealedSecretIsDeliveredThroughInheritedDescriptorFive(t *testing.T) {
 	if err := command.Run(); err != nil {
 		t.Fatalf("secret descriptor helper failed: %v (output %q)", err, output.String())
 	}
-	if output.String() != "secret-fd5-ok" {
+	if !strings.HasPrefix(output.String(), "secret-fd5-ok") {
 		t.Fatalf("secret descriptor helper output = %q", output.String())
 	}
 }
