@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -78,14 +79,6 @@ func TestGenerateSBOMRejectsMissingImage(t *testing.T) {
 	}
 }
 
-package image
-
-import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-)
 
 func TestGenerateSBOMEnrichesDpkgAndAPKPackages(t *testing.T) {
 	useStore(t)
@@ -193,7 +186,7 @@ func TestSBOMExportsSPDXAndCycloneDX(t *testing.T) {
 		t.Fatal("SPDX file inventory omitted the SHA-256 checksum")
 	}
 	cyclone := report.CycloneDX()
-	if cyclone.BOMFormat != "CycloneDX" || cyclone.SpecVersion != "1.6" ||
+	if cyclone.BOMFormat != "CycloneDX" || cyclone.SpecVersion != "1.7" ||
 		cyclone.Version != 1 || len(cyclone.Components) < 2 {
 		t.Fatalf("invalid CycloneDX document: %+v", cyclone)
 	}
