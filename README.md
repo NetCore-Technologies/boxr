@@ -27,6 +27,8 @@ The repository includes a broad set of optional experiments—storage, images, n
 4. [internal/container/cgroup.go](internal/container/cgroup.go) — cgroup v2 resource controls.
 5. [internal/container/mounts.go](internal/container/mounts.go) and [internal/rootfs/archive.go](internal/rootfs/archive.go) — filesystem setup and safe rootfs extraction.
 
+Hands-on labs: [PID and UTS namespaces](docs/learning/pid-and-uts-namespaces.md) · [cgroup v2 delegation](docs/learning/cgroup-v2-delegation.md) · [rootfs archive safety](docs/learning/rootfs-archive-safety.md).
+
 ## Quick start under a minute
 
 Requirements: Linux for container execution, Go 1.26 or newer, and a shell.
