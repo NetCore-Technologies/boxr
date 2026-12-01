@@ -124,6 +124,9 @@ func create(name string, labels map[string]string, anonymous bool) (Volume, erro
 	if err := validateName(name); err != nil {
 		return Volume{}, err
 	}
+	if !filepath.IsLocal(name) {
+		return Volume{}, fmt.Errorf("volume name must be a local path component")
+	}
 	if err := validateLabels(labels); err != nil {
 		return Volume{}, err
 	}
@@ -131,27 +134,39 @@ func create(name string, labels map[string]string, anonymous bool) (Volume, erro
 	if err != nil {
 		return Volume{}, err
 	}
-	path := filepath.Join(volumes, name)
-	if _, err := os.Lstat(path); err == nil {
+	volumeRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume directory: %w", err)
+	}
+	defer volumeRoot.Close()
+	metadataRoot, err := os.OpenRoot(metadata)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume metadata directory: %w", err)
+	}
+	defer metadataRoot.Close()
+	metadataName := name + ".json"
+	if !filepath.IsLocal(metadataName) {
+		return Volume{}, fmt.Errorf("volume metadata name must be local")
+	}
+	if _, err := volumeRoot.Lstat(name); err == nil {
 		return Volume{}, fmt.Errorf("volume %q already exists", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Volume{}, err
 	}
-	metaPath := filepath.Join(metadata, name+".json")
-	if _, err := os.Lstat(metaPath); err == nil {
+	if _, err := metadataRoot.Lstat(metadataName); err == nil {
 		return Volume{}, fmt.Errorf("volume metadata for %q already exists", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Volume{}, err
 	}
-	if err := os.Mkdir(path, 0700); err != nil {
+	if err := volumeRoot.Mkdir(name, 0700); err != nil {
 		return Volume{}, fmt.Errorf("create volume %q: %w", name, err)
 	}
 	item := Volume{
-		Name: name, Path: path, Labels: cloneLabels(labels),
+		Name: name, Path: filepath.Join(volumes, name), Labels: cloneLabels(labels),
 		CreatedAt: time.Now().UTC(), Anonymous: anonymous,
 	}
-	if err := saveMetadata(metaPath, item); err != nil {
-		_ = os.Remove(path)
+	if err := saveMetadata(metadataRoot, metadataName, item); err != nil {
+		_ = volumeRoot.Remove(name)
 		return Volume{}, err
 	}
 	return item, nil
@@ -167,6 +182,9 @@ func ImportArchive(name, archivePath string, labels map[string]string) (Volume, 
 	if err := validateName(name); err != nil {
 		return Volume{}, empty, err
 	}
+	if !filepath.IsLocal(name) {
+		return Volume{}, empty, fmt.Errorf("volume name must be a local path component")
+	}
 	if err := validateLabels(labels); err != nil {
 		return Volume{}, empty, err
 	}
@@ -174,14 +192,26 @@ func ImportArchive(name, archivePath string, labels map[string]string) (Volume, 
 	if err != nil {
 		return Volume{}, empty, err
 	}
-	path := filepath.Join(volumes, name)
-	if _, err := os.Lstat(path); err == nil {
+	volumeRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return Volume{}, empty, fmt.Errorf("open volume directory: %w", err)
+	}
+	defer volumeRoot.Close()
+	metadataRoot, err := os.OpenRoot(metadata)
+	if err != nil {
+		return Volume{}, empty, fmt.Errorf("open volume metadata directory: %w", err)
+	}
+	defer metadataRoot.Close()
+	metadataName := name + ".json"
+	if !filepath.IsLocal(metadataName) {
+		return Volume{}, empty, fmt.Errorf("volume metadata name must be local")
+	}
+	if _, err := volumeRoot.Lstat(name); err == nil {
 		return Volume{}, empty, fmt.Errorf("volume %q already exists", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Volume{}, empty, err
 	}
-	metaPath := filepath.Join(metadata, name+".json")
-	if _, err := os.Lstat(metaPath); err == nil {
+	if _, err := metadataRoot.Lstat(metadataName); err == nil {
 		return Volume{}, empty, fmt.Errorf("volume metadata for %q already exists", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Volume{}, empty, err
@@ -190,30 +220,35 @@ func ImportArchive(name, archivePath string, labels map[string]string) (Volume, 
 	if err != nil {
 		return Volume{}, empty, err
 	}
+	stageName := filepath.Base(stage)
+	if !filepath.IsLocal(stageName) {
+		_ = os.RemoveAll(stage)
+		return Volume{}, empty, fmt.Errorf("generated volume staging name is not local")
+	}
 	if err := os.Remove(stage); err != nil {
 		return Volume{}, empty, err
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			_ = os.RemoveAll(stage)
-			_ = os.RemoveAll(path)
+			_ = volumeRoot.RemoveAll(stageName)
+			_ = volumeRoot.RemoveAll(name)
 		}
 	}()
 	manifest, err := rootfs.ExtractTarGz(archivePath, stage, rootfs.Limits{})
 	if err != nil {
 		return Volume{}, empty, fmt.Errorf("extract volume archive: %w", err)
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := volumeRoot.Lstat(name); err == nil {
 		return Volume{}, empty, fmt.Errorf("volume %q was created during import", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Volume{}, empty, err
 	}
-	if err := os.Rename(stage, path); err != nil {
+	if err := volumeRoot.Rename(stageName, name); err != nil {
 		return Volume{}, empty, fmt.Errorf("publish imported volume: %w", err)
 	}
-	item := Volume{Name: name, Path: path, Labels: cloneLabels(labels), CreatedAt: time.Now().UTC()}
-	if err := saveMetadata(metaPath, item); err != nil {
+	item := Volume{Name: name, Path: filepath.Join(volumes, name), Labels: cloneLabels(labels), CreatedAt: time.Now().UTC()}
+	if err := saveMetadata(metadataRoot, metadataName, item); err != nil {
 		return Volume{}, empty, fmt.Errorf("save imported volume metadata: %w", err)
 	}
 	committed = true
@@ -646,23 +681,39 @@ func Get(name string) (Volume, error) {
 	if err := validateName(name); err != nil {
 		return Volume{}, err
 	}
+	if !filepath.IsLocal(name) {
+		return Volume{}, fmt.Errorf("volume name must be a local path component")
+	}
 	volumes, metadata, err := dirs()
 	if err != nil {
 		return Volume{}, err
 	}
-	volume, err := loadMetadata(filepath.Join(metadata, name+".json"))
+	volumeRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume directory: %w", err)
+	}
+	defer volumeRoot.Close()
+	metadataRoot, err := os.OpenRoot(metadata)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume metadata directory: %w", err)
+	}
+	defer metadataRoot.Close()
+	metadataName := name + ".json"
+	if !filepath.IsLocal(metadataName) {
+		return Volume{}, fmt.Errorf("volume metadata name must be local")
+	}
+	volume, err := loadMetadata(metadataRoot, metadataName)
 	if err != nil {
 		return Volume{}, err
 	}
-	path := filepath.Join(volumes, name)
-	info, err := os.Lstat(path)
+	info, err := volumeRoot.Lstat(name)
 	if err != nil {
 		return Volume{}, fmt.Errorf("inspect volume data: %w", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return Volume{}, fmt.Errorf("volume data path is not a real directory")
 	}
-	volume.Path = path
+	volume.Path = filepath.Join(volumes, name)
 	return volume, nil
 }
 
@@ -698,23 +749,39 @@ func GetUnlocked(name string) (Volume, error) {
 	if err := validateName(name); err != nil {
 		return Volume{}, err
 	}
+	if !filepath.IsLocal(name) {
+		return Volume{}, fmt.Errorf("volume name must be a local path component")
+	}
 	volumes, metadata, err := dirs()
 	if err != nil {
 		return Volume{}, err
 	}
-	volume, err := loadMetadata(filepath.Join(metadata, name+".json"))
+	volumeRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume directory: %w", err)
+	}
+	defer volumeRoot.Close()
+	metadataRoot, err := os.OpenRoot(metadata)
+	if err != nil {
+		return Volume{}, fmt.Errorf("open volume metadata directory: %w", err)
+	}
+	defer metadataRoot.Close()
+	metadataName := name + ".json"
+	if !filepath.IsLocal(metadataName) {
+		return Volume{}, fmt.Errorf("volume metadata name must be local")
+	}
+	volume, err := loadMetadata(metadataRoot, metadataName)
 	if err != nil {
 		return Volume{}, err
 	}
-	path := filepath.Join(volumes, name)
-	info, err := os.Lstat(path)
+	info, err := volumeRoot.Lstat(name)
 	if err != nil {
 		return Volume{}, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return Volume{}, fmt.Errorf("volume data path is not a real directory")
 	}
-	volume.Path = path
+	volume.Path = filepath.Join(volumes, name)
 	return volume, nil
 }
 
@@ -775,46 +842,68 @@ func Remove(name string) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
+	if !filepath.IsLocal(name) {
+		return fmt.Errorf("volume name must be a local path component")
+	}
 	volumes, metadata, err := dirs()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(volumes, name)
-	info, err := os.Lstat(path)
+	volumeRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return fmt.Errorf("open volume directory: %w", err)
+	}
+	defer volumeRoot.Close()
+	metadataRoot, err := os.OpenRoot(metadata)
+	if err != nil {
+		return fmt.Errorf("open volume metadata directory: %w", err)
+	}
+	defer metadataRoot.Close()
+	metadataName := name + ".json"
+	if !filepath.IsLocal(metadataName) {
+		return fmt.Errorf("volume metadata name must be local")
+	}
+	info, err := volumeRoot.Lstat(name)
 	if err != nil {
 		return fmt.Errorf("inspect volume %q: %w", name, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("refusing to remove volume path that is not a real directory")
 	}
-	metaPath := filepath.Join(metadata, name+".json")
-	if _, err := loadMetadata(metaPath); err != nil {
+	if _, err := loadMetadata(metadataRoot, metadataName); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(path); err != nil {
+	if err := volumeRoot.RemoveAll(name); err != nil {
 		return fmt.Errorf("remove volume data: %w", err)
 	}
-	if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := metadataRoot.Remove(metadataName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove volume metadata: %w", err)
 	}
 	return nil
 }
 
-func saveMetadata(path string, volume Volume) error {
+func saveMetadata(metadataRoot *os.Root, name string, volume Volume) error {
+	if !filepath.IsLocal(name) {
+		return fmt.Errorf("volume metadata name must be a local path component")
+	}
 	data, err := json.MarshalIndent(volume, "", "  ")
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".volume-*.tmp")
-	if err != nil {
-		return err
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("generate volume metadata temporary name: %w", err)
 	}
-	temp := file.Name()
+	temporary := ".volume-" + hex.EncodeToString(nonce[:]) + ".tmp"
+	file, err := metadataRoot.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("create temporary volume metadata: %w", err)
+	}
 	ok := false
 	defer func() {
 		_ = file.Close()
 		if !ok {
-			_ = os.Remove(temp)
+			_ = metadataRoot.Remove(temporary)
 		}
 	}()
 	if err := file.Chmod(0600); err != nil {
@@ -829,25 +918,43 @@ func saveMetadata(path string, volume Volume) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temp, path); err != nil {
+	if err := metadataRoot.Rename(temporary, name); err != nil {
 		return err
 	}
 	ok = true
 	return nil
 }
 
-func loadMetadata(path string) (Volume, error) {
+func loadMetadata(metadataRoot *os.Root, name string) (Volume, error) {
 	var volume Volume
-	info, err := os.Lstat(path)
+	if !filepath.IsLocal(name) {
+		return volume, fmt.Errorf("volume metadata name must be a local path component")
+	}
+	info, err := metadataRoot.Lstat(name)
 	if err != nil {
 		return volume, fmt.Errorf("volume does not exist: %w", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxMetadataBytes {
 		return volume, fmt.Errorf("volume metadata is not a bounded regular file")
 	}
-	data, err := os.ReadFile(path)
+	file, err := metadataRoot.Open(name)
 	if err != nil {
 		return volume, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return volume, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) || opened.Size() != info.Size() {
+		return volume, fmt.Errorf("volume metadata changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxMetadataBytes+1))
+	if err != nil {
+		return volume, err
+	}
+	if int64(len(data)) > maxMetadataBytes || int64(len(data)) != info.Size() {
+		return volume, fmt.Errorf("volume metadata changed size or exceeded its limit")
 	}
 	if err := json.Unmarshal(data, &volume); err != nil {
 		return volume, fmt.Errorf("decode volume metadata: %w", err)
