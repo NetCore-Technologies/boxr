@@ -14,17 +14,17 @@ import (
 const DefaultSBOMMaxEntries int64 = 250000
 
 type SBOM struct {
-	SchemaVersion  int         `json:"schemaVersion"`
-	Kind           string      `json:"kind"`
-	Reference      string      `json:"reference"`
-	Manifest       string      `json:"manifestDigest"`
-	OS             string      `json:"os"`
-	Architecture   string      `json:"architecture"`
-	Variant        string      `json:"variant,omitempty"`
-	FileCount      int         `json:"fileCount"`
-	DirectoryCount int         `json:"directoryCount"`
-	SymlinkCount   int         `json:"symlinkCount"`
-	Entries        []SBOMEntry `json:"entries"`
+	SchemaVersion  int           `json:"schemaVersion"`
+	Kind           string        `json:"kind"`
+	Reference      string        `json:"reference"`
+	Manifest       string        `json:"manifestDigest"`
+	OS             string        `json:"os"`
+	Architecture   string        `json:"architecture"`
+	Variant        string        `json:"variant,omitempty"`
+	FileCount      int           `json:"fileCount"`
+	DirectoryCount int           `json:"directoryCount"`
+	SymlinkCount   int           `json:"symlinkCount"`
+	Entries        []SBOMEntry   `json:"entries"`
 	Packages       []SBOMPackage `json:"packages"`
 }
 
@@ -68,7 +68,7 @@ func GenerateSBOM(reference string, maxEntries int64) (SBOM, error) {
 		Variant:       image.Variant,
 		Entries:       make([]SBOMEntry, 0),
 		Packages:      make([]SBOMPackage, 0),
-}
+	}
 	packageRoot, err := os.OpenRoot(root)
 	if err != nil {
 		return SBOM{}, fmt.Errorf("open unpacked image root for package metadata: %w", err)

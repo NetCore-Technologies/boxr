@@ -15,7 +15,7 @@ import (
 
 const (
 	maxSBOMPackageDatabaseBytes = 16 << 20
-	maxSBOMPackages              = 100000
+	maxSBOMPackages             = 100000
 )
 
 type SBOMPackage struct {
@@ -211,16 +211,16 @@ func packagePURL(item SBOMPackage) string {
 }
 
 type SPDXDocument struct {
-	SPDXVersion       string            `json:"spdxVersion"`
-	DataLicense       string            `json:"dataLicense"`
-	SPDXID            string            `json:"SPDXID"`
-	Name              string            `json:"name"`
-	DocumentNamespace string            `json:"documentNamespace"`
-	CreationInfo      SPDXCreationInfo  `json:"creationInfo"`
-	Packages          []SPDXPackage     `json:"packages"`
-	Files             []SPDXFile        `json:"files"`
+	SPDXVersion       string             `json:"spdxVersion"`
+	DataLicense       string             `json:"dataLicense"`
+	SPDXID            string             `json:"SPDXID"`
+	Name              string             `json:"name"`
+	DocumentNamespace string             `json:"documentNamespace"`
+	CreationInfo      SPDXCreationInfo   `json:"creationInfo"`
+	Packages          []SPDXPackage      `json:"packages"`
+	Files             []SPDXFile         `json:"files"`
 	Relationships     []SPDXRelationship `json:"relationships"`
-	Comment           string            `json:"comment,omitempty"`
+	Comment           string             `json:"comment,omitempty"`
 }
 
 type SPDXCreationInfo struct {
@@ -229,15 +229,15 @@ type SPDXCreationInfo struct {
 }
 
 type SPDXPackage struct {
-	SPDXID            string                  `json:"SPDXID"`
-	Name              string                  `json:"name"`
-	VersionInfo       string                  `json:"versionInfo,omitempty"`
-	DownloadLocation  string                  `json:"downloadLocation"`
-	FilesAnalyzed     bool                    `json:"filesAnalyzed"`
-	LicenseConcluded  string                  `json:"licenseConcluded"`
-	LicenseDeclared   string                  `json:"licenseDeclared"`
-	CopyrightText     string                  `json:"copyrightText"`
-	ExternalRefs      []SPDXExternalReference `json:"externalRefs,omitempty"`
+	SPDXID           string                  `json:"SPDXID"`
+	Name             string                  `json:"name"`
+	VersionInfo      string                  `json:"versionInfo,omitempty"`
+	DownloadLocation string                  `json:"downloadLocation"`
+	FilesAnalyzed    bool                    `json:"filesAnalyzed"`
+	LicenseConcluded string                  `json:"licenseConcluded"`
+	LicenseDeclared  string                  `json:"licenseDeclared"`
+	CopyrightText    string                  `json:"copyrightText"`
+	ExternalRefs     []SPDXExternalReference `json:"externalRefs,omitempty"`
 }
 
 type SPDXExternalReference struct {
@@ -269,36 +269,36 @@ type SPDXRelationship struct {
 
 func (report SBOM) SPDX() SPDXDocument {
 	document := SPDXDocument{
-		SPDXVersion: "SPDX-2.3",
-		DataLicense: "CC0-1.0",
-		SPDXID: "SPDXRef-DOCUMENT",
-		Name: "Boxr image " + report.Reference,
+		SPDXVersion:       "SPDX-2.3",
+		DataLicense:       "CC0-1.0",
+		SPDXID:            "SPDXRef-DOCUMENT",
+		Name:              "Boxr image " + report.Reference,
 		DocumentNamespace: "https://boxr.dev/spdx/" + strings.TrimPrefix(report.Manifest, "sha256:"),
 		CreationInfo: SPDXCreationInfo{
-			Created: time.Now().UTC().Format("2006-01-02T15:04:05Z"),
+			Created:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 			Creators: []string{"Tool: Boxr"},
 		},
-		Packages: make([]SPDXPackage, 0, len(report.Packages)),
-		Files: make([]SPDXFile, 0, len(report.Entries)),
+		Packages:      make([]SPDXPackage, 0, len(report.Packages)),
+		Files:         make([]SPDXFile, 0, len(report.Entries)),
 		Relationships: make([]SPDXRelationship, 0, len(report.Packages)+len(report.Entries)),
-		Comment: "Filesystem and installed-package inventory for a verified Boxr image; package-to-file ownership and vulnerability status are not asserted.",
+		Comment:       "Filesystem and installed-package inventory for a verified Boxr image; package-to-file ownership and vulnerability status are not asserted.",
 	}
 	for index, item := range report.Packages {
 		id := fmt.Sprintf("SPDXRef-Package-%06d", index+1)
 		document.Packages = append(document.Packages, SPDXPackage{
 			SPDXID: id, Name: item.Name, VersionInfo: item.Version,
 			DownloadLocation: "NOASSERTION", FilesAnalyzed: false,
-			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION",
-			CopyrightText: "NOASSERTION",
+			LicenseConcluded:   "NOASSERTION", LicenseDeclared: "NOASSERTION",
+			CopyrightText:      "NOASSERTION",
 			ExternalRefs: []SPDXExternalReference{{
 				ReferenceCategory: "PACKAGE-MANAGER",
-				ReferenceType: "purl",
-				ReferenceLocator: item.PURL,
+				ReferenceType:     "purl",
+				ReferenceLocator:  item.PURL,
 			}},
 		})
 		document.Relationships = append(document.Relationships, SPDXRelationship{
-			SPDXElementID: "SPDXRef-DOCUMENT",
-			RelationshipType: "DESCRIBES",
+			SPDXElementID:      "SPDXRef-DOCUMENT",
+			RelationshipType:   "DESCRIBES",
 			RelatedSPDXElement: id,
 		})
 	}
@@ -309,20 +309,20 @@ func (report SBOM) SPDX() SPDXDocument {
 		}
 		fileIndex++
 		file := SPDXFile{
-			SPDXID: fmt.Sprintf("SPDXRef-File-%06d", fileIndex),
-			FileName: "./" + item.Path,
-			FileTypes: []string{"OTHER"},
-			LicenseConcluded: "NOASSERTION",
+			SPDXID:             fmt.Sprintf("SPDXRef-File-%06d", fileIndex),
+			FileName:           "./" + item.Path,
+			FileTypes:          []string{"OTHER"},
+			LicenseConcluded:   "NOASSERTION",
 			LicenseInfoInFiles: []string{"NOASSERTION"},
-			CopyrightText: "NOASSERTION",
+			CopyrightText:      "NOASSERTION",
 		}
 		if item.SHA256 != "" {
 			file.Checksums = []SPDXChecksum{{Algorithm: "SHA256", ChecksumValue: item.SHA256}}
 		}
 		document.Files = append(document.Files, file)
 		document.Relationships = append(document.Relationships, SPDXRelationship{
-			SPDXElementID: "SPDXRef-DOCUMENT",
-			RelationshipType: "DESCRIBES",
+			SPDXElementID:      "SPDXRef-DOCUMENT",
+			RelationshipType:   "DESCRIBES",
 			RelatedSPDXElement: file.SPDXID,
 		})
 	}
@@ -338,7 +338,7 @@ type CycloneDXDocument struct {
 }
 
 type CycloneDXMetadata struct {
-	Timestamp string          `json:"timestamp"`
+	Timestamp string         `json:"timestamp"`
 	Tools     CycloneDXTools `json:"tools"`
 }
 
@@ -373,12 +373,12 @@ type CycloneDXProperty struct {
 
 func (report SBOM) CycloneDX() CycloneDXDocument {
 	document := CycloneDXDocument{
-		BOMFormat: "CycloneDX",
+		BOMFormat:   "CycloneDX",
 		SpecVersion: "1.7",
-		Version: 1,
+		Version:     1,
 		Metadata: CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
-			Tools: CycloneDXTools{Components: []CycloneDXTool{{Type: "application", Name: "Boxr"}}},
+			Tools:     CycloneDXTools{Components: []CycloneDXTool{{Type: "application", Name: "Boxr"}}},
 		},
 		Components: make([]CycloneDXComponent, 0, len(report.Packages)+len(report.Entries)),
 	}
@@ -402,9 +402,9 @@ func (report SBOM) CycloneDX() CycloneDXDocument {
 		}
 		sum := sha256.Sum256([]byte(item.Path))
 		component := CycloneDXComponent{
-			Type: "file",
-			BOMRef: "urn:boxr:file:" + hex.EncodeToString(sum[:]),
-			Name: item.Path,
+			Type:       "file",
+			BOMRef:     "urn:boxr:file:" + hex.EncodeToString(sum[:]),
+			Name:       item.Path,
 			Properties: []CycloneDXProperty{{Name: "boxr:mode", Value: item.Mode}},
 		}
 		if item.SHA256 != "" {

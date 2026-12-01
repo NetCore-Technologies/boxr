@@ -79,7 +79,6 @@ func TestGenerateSBOMRejectsMissingImage(t *testing.T) {
 	}
 }
 
-
 func TestGenerateSBOMEnrichesDpkgAndAPKPackages(t *testing.T) {
 	useStore(t)
 	root := t.TempDir()
