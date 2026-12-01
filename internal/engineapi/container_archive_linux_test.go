@@ -79,7 +79,7 @@ func TestResolveDockerSymlinkTargetNormalizesWithoutEscapingRoot(t *testing.T) {
 		{name: "absolute container target", parent: "opt/app", target: "/usr/bin", remaining: []string{"tool"}, want: "usr/bin/tool"},
 		{name: "dot components", parent: "opt", target: "./app/../bin", want: "opt/bin"},
 		{name: "escape", parent: "opt", target: "../../host", wantErr: true},
-		{name: "invalid component", parent: "opt", target: "bad/name", wantErr: true},
+		{name: "invalid component", parent: "opt", target: "bad\\name", wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
