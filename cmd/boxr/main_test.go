@@ -4668,7 +4668,9 @@ func TestValidateDeploymentSecretSourcesChecksPrivateFiles(t *testing.T) {
 	if err := os.WriteFile(path, []byte("private-db-value"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	file := deploy.File{Services: map[string]deploy.Service{
+	file := deploy.File{
+		Version: 1,
+		Services: map[string]deploy.Service{
 		"api": {
 			Options:       container.Options{SecretMounts: []container.SecretMount{{Name: "db-password"}}},
 			SecretSources: []container.SecretSource{{Name: "db-password", Path: path}},
