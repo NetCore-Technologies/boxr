@@ -468,11 +468,25 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
-	item, err := GetUnlocked(name)
-	if err != nil {
+	if _, err := GetUnlocked(name); err != nil {
 		return fmt.Errorf("resolve volume %q: %w", name, err)
 	}
-	destinationEntries, err := os.ReadDir(item.Path)
+	volumes, _, err := dirs()
+	if err != nil {
+		return err
+	}
+	volumesRoot, err := os.OpenRoot(volumes)
+	if err != nil {
+		return fmt.Errorf("open managed volumes directory: %w", err)
+	}
+	defer volumesRoot.Close()
+	destinationRoot, err := volumesRoot.OpenRoot(name)
+	if err != nil {
+		return fmt.Errorf("open target volume %q: %w", name, err)
+	}
+	defer destinationRoot.Close()
+
+	destinationEntries, err := destinationRoot.ReadDir(".")
 	if err != nil {
 		return fmt.Errorf("inspect volume %q before copy-up: %w", name, err)
 	}
@@ -487,7 +501,7 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 	if !exists {
 		return nil
 	}
-	staging, err := os.MkdirTemp(filepath.Dir(item.Path), ".boxr-volume-copy-up-*")
+	staging, err := os.MkdirTemp(volumes, ".boxr-volume-copy-up-*")
 	if err != nil {
 		return fmt.Errorf("create volume copy-up staging directory: %w", err)
 	}
@@ -500,7 +514,12 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 	if _, _, err := copyUpRootFSTree(source, extractedPath); err != nil {
 		return fmt.Errorf("copy image mount source into staging: %w", err)
 	}
-	stagedEntries, err := os.ReadDir(extractedPath)
+	stagedRoot, err := os.OpenRoot(extractedPath)
+	if err != nil {
+		return fmt.Errorf("open staged volume copy-up tree: %w", err)
+	}
+	defer stagedRoot.Close()
+	stagedEntries, err := stagedRoot.ReadDir(".")
 	if err != nil {
 		return fmt.Errorf("read staged volume copy-up: %w", err)
 	}
@@ -508,9 +527,9 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 		return nil
 	}
 
-	// Recheck immediately before publication. Another Boxr operation may have
-	// populated this volume while the image tree was being staged.
-	destinationEntries, err = os.ReadDir(item.Path)
+	// Recheck immediately before publication. The rooted destination keeps
+	// each lookup and write inside this volume even if an entry changes.
+	destinationEntries, err = destinationRoot.ReadDir(".")
 	if err != nil {
 		return fmt.Errorf("recheck volume %q before copy-up: %w", name, err)
 	}
@@ -518,115 +537,147 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 		return nil
 	}
 	for _, entry := range stagedEntries {
-		destination := filepath.Join(item.Path, entry.Name())
-		if _, err := os.Lstat(destination); err == nil {
+		entryName := entry.Name()
+		if !filepath.IsLocal(entryName) {
+			return fmt.Errorf("staged volume entry %q is not a local path component", entryName)
+		}
+		if _, err := destinationRoot.Lstat(entryName); err == nil {
 			return fmt.Errorf("volume %q became non-empty during copy-up", name)
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect volume copy-up destination %s: %w", destination, err)
+			return fmt.Errorf("inspect volume copy-up destination %s: %w", entryName, err)
 		}
 	}
 
-	if err := publishCopyUpTree(extractedPath, item.Path); err != nil {
+	if err := publishCopyUpTree(extractedPath, destinationRoot); err != nil {
 		return fmt.Errorf("publish staged volume copy-up: %w", err)
 	}
 	return nil
 }
 
-// publishCopyUpTree publishes staged entries with no-replace filesystem
-// operations. Rollback removes only paths created by this call and never
-// recursively deletes a directory that another process may have populated.
-func publishCopyUpTree(source, destination string) error {
+// publishCopyUpTree publishes staged entries using rooted no-follow operations.
+// Both trees are opened once, and every subsequent name is relative to its root.
+func publishCopyUpTree(source string, destinationRoot *os.Root) error {
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return fmt.Errorf("open staged volume tree: %w", err)
+	}
+	defer sourceRoot.Close()
+
 	var created []string
 	rollback := func() error {
 		var rollbackErr error
 		for index := len(created) - 1; index >= 0; index-- {
-			rollbackErr = errors.Join(rollbackErr, os.Remove(created[index]))
+			rollbackErr = errors.Join(rollbackErr, destinationRoot.Remove(created[index]))
 		}
 		return rollbackErr
 	}
 
 	var publishEntry func(string, string) error
 	publishEntry = func(sourcePath, destinationPath string) error {
-		info, err := os.Lstat(sourcePath)
+		if !filepath.IsLocal(sourcePath) || !filepath.IsLocal(destinationPath) {
+			return fmt.Errorf("staged volume entry path is not local")
+		}
+		info, err := sourceRoot.Lstat(sourcePath)
 		if err != nil {
 			return fmt.Errorf("inspect staged entry %s: %w", sourcePath, err)
 		}
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
-			linkTarget, err := os.Readlink(sourcePath)
+			linkTarget, err := sourceRoot.Readlink(sourcePath)
 			if err != nil {
 				return fmt.Errorf("read staged symlink %s: %w", sourcePath, err)
 			}
-			if err := os.Symlink(linkTarget, destinationPath); err != nil {
+			if err := destinationRoot.Symlink(linkTarget, destinationPath); err != nil {
 				return fmt.Errorf("publish staged symlink %s: %w", destinationPath, err)
 			}
 			created = append(created, destinationPath)
 		case info.IsDir():
-			if err := os.Mkdir(destinationPath, 0700); err != nil {
+			if err := destinationRoot.Mkdir(destinationPath, 0700); err != nil {
 				return fmt.Errorf("publish staged directory %s without replacement: %w", destinationPath, err)
 			}
 			created = append(created, destinationPath)
-			if err := os.Chmod(sourcePath, 0700); err != nil {
+			if err := sourceRoot.Chmod(sourcePath, 0700); err != nil {
 				return fmt.Errorf("make staged image directory readable for publication %s: %w", sourcePath, err)
 			}
-			entries, err := os.ReadDir(sourcePath)
+			entries, err := sourceRoot.ReadDir(sourcePath)
 			if err != nil {
 				return fmt.Errorf("read staged directory %s: %w", sourcePath, err)
 			}
 			for _, entry := range entries {
-				if err := publishEntry(
-					filepath.Join(sourcePath, entry.Name()),
-					filepath.Join(destinationPath, entry.Name()),
-				); err != nil {
+				name := entry.Name()
+				if !filepath.IsLocal(name) {
+					return fmt.Errorf("staged volume entry %q is not a local path component", name)
+				}
+				if err := publishEntry(filepath.Join(sourcePath, name), filepath.Join(destinationPath, name)); err != nil {
 					return err
 				}
 			}
-			directory, err := os.Open(destinationPath)
+			directory, err := destinationRoot.Open(destinationPath)
 			if err != nil {
 				return fmt.Errorf("open published directory for sync %s: %w", destinationPath, err)
 			}
-			modeErr := os.Chmod(destinationPath, info.Mode().Perm())
+			modeErr := destinationRoot.Chmod(destinationPath, info.Mode().Perm())
 			syncErr := directory.Sync()
 			closeErr := directory.Close()
 			if modeErr != nil || syncErr != nil || closeErr != nil {
 				return errors.Join(
 					fmt.Errorf("finalize published directory %s", destinationPath),
-					modeErr,
-					syncErr,
-					closeErr,
+					modeErr, syncErr, closeErr,
 				)
 			}
 		case info.Mode().IsRegular():
-			if err := os.Link(sourcePath, destinationPath); err != nil {
-				return fmt.Errorf("publish staged file %s without replacement: %w", destinationPath, err)
+			sourceFile, err := sourceRoot.Open(sourcePath)
+			if err != nil {
+				return fmt.Errorf("open staged file %s: %w", sourcePath, err)
+			}
+			openedInfo, statErr := sourceFile.Stat()
+			if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+				closeErr := sourceFile.Close()
+				return errors.Join(fmt.Errorf("staged file %s changed while publishing", sourcePath), statErr, closeErr)
+			}
+			destinationFile, err := destinationRoot.OpenFile(destinationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+			if err != nil {
+				closeErr := sourceFile.Close()
+				return errors.Join(fmt.Errorf("publish staged file %s without replacement: %w", destinationPath, err), closeErr)
 			}
 			created = append(created, destinationPath)
+			written, copyErr := io.Copy(destinationFile, sourceFile)
+			sourceCloseErr := sourceFile.Close()
+			syncErr := destinationFile.Sync()
+			closeErr := destinationFile.Close()
+			if copyErr != nil || sourceCloseErr != nil || syncErr != nil || closeErr != nil {
+				return errors.Join(fmt.Errorf("copy staged file %s", destinationPath), copyErr, sourceCloseErr, syncErr, closeErr)
+			}
+			if written != info.Size() {
+				return fmt.Errorf("staged file %s changed size while publishing", sourcePath)
+			}
 		default:
 			return fmt.Errorf("staged volume tree contains unsupported special file %s", sourcePath)
 		}
 		return nil
 	}
 
-	entries, err := os.ReadDir(source)
+	entries, err := sourceRoot.ReadDir(".")
 	if err != nil {
 		return fmt.Errorf("read staged volume tree: %w", err)
 	}
 	for _, entry := range entries {
-		if err := publishEntry(
-			filepath.Join(source, entry.Name()),
-			filepath.Join(destination, entry.Name()),
-		); err != nil {
+		name := entry.Name()
+		if !filepath.IsLocal(name) {
+			return errors.Join(fmt.Errorf("staged volume entry %q is not a local path component", name), rollback())
+		}
+		if err := publishEntry(name, name); err != nil {
 			return errors.Join(err, rollback())
 		}
 	}
-	directory, err := os.Open(destination)
+	directory, err := destinationRoot.Open(".")
 	if err != nil {
 		return errors.Join(fmt.Errorf("open copied-up volume for sync: %w", err), rollback())
 	}
 	syncErr := directory.Sync()
 	closeErr := directory.Close()
 	if syncErr != nil || closeErr != nil {
-		return errors.Join(fmt.Errorf("sync copied-up volume: %w", errors.Join(syncErr, closeErr)), rollback())
+		return errors.Join(fmt.Errorf("sync copied-up volume",), syncErr, closeErr, rollback())
 	}
 	return nil
 }
@@ -645,34 +696,38 @@ func resolveCopyUpSource(rootPath, mountTarget string) (string, bool, error) {
 	if !filepath.IsAbs(mountTarget) || filepath.Clean(mountTarget) != mountTarget || mountTarget == string(filepath.Separator) {
 		return "", false, fmt.Errorf("copy-up mount target must be a clean absolute non-root path")
 	}
-	for _, component := range strings.Split(filepath.ToSlash(mountTarget), "/") {
-		if component == ".." {
-			return "", false, fmt.Errorf("copy-up mount target cannot contain '..'")
-		}
-	}
 
-	current := rootPath
-	relative := strings.TrimPrefix(mountTarget, string(filepath.Separator))
-	for _, component := range strings.Split(relative, string(filepath.Separator)) {
-		if component == "" || component == "." || component == ".." {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return "", false, fmt.Errorf("open copy-up rootfs: %w", err)
+	}
+	defer root.Close()
+	relative := ""
+	components := strings.Split(strings.TrimPrefix(mountTarget, string(filepath.Separator)), string(filepath.Separator))
+	for _, component := range components {
+		if component == "" || component == "." || component == ".." || !filepath.IsLocal(component) {
 			return "", false, fmt.Errorf("copy-up mount target contains an invalid path component")
 		}
-		current = filepath.Join(current, component)
-		info, err := os.Lstat(current)
+		if relative == "" {
+			relative = component
+		} else {
+			relative = filepath.Join(relative, component)
+		}
+		info, err := root.Lstat(relative)
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
 		if err != nil {
-			return "", false, fmt.Errorf("inspect image mount target %s: %w", current, err)
+			return "", false, fmt.Errorf("inspect image mount target %s: %w", relative, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", false, fmt.Errorf("image mount target contains symlink component %s", current)
+			return "", false, fmt.Errorf("image mount target contains symlink component %s", relative)
 		}
 		if !info.IsDir() {
-			return "", false, fmt.Errorf("image mount target %s is not a directory", current)
+			return "", false, fmt.Errorf("image mount target %s is not a directory", relative)
 		}
 	}
-	return current, true, nil
+	return filepath.Join(rootPath, relative), true, nil
 }
 
 func Get(name string) (Volume, error) {
