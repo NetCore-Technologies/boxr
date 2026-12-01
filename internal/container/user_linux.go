@@ -331,6 +331,9 @@ func parseContainerID(value string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid numeric identity %q", value)
 	}
+	if parsed > uint64(^uint(0)>>1) {
+		return 0, fmt.Errorf("numeric identity %q does not fit this platform's int type", value)
+	}
 	return int(parsed), nil
 }
 

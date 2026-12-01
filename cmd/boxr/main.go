@@ -4188,7 +4188,8 @@ func mergeLabels(metadata, configured map[string]string) map[string]string {
 	if len(metadata)+len(configured) == 0 {
 		return nil
 	}
-	merged := make(map[string]string, len(metadata)+len(configured))
+	// Grow on demand rather than adding map lengths into an int capacity.
+	merged := make(map[string]string, len(metadata))
 	for key, value := range metadata {
 		merged[key] = value
 	}

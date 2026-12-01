@@ -660,8 +660,10 @@ func hasDotDot(path string) bool {
 // in the environment passed to execve. Duplicate keys have platform-dependent
 // lookup behaviour, so boxr makes the caller's explicit override unambiguous.
 func mergeEnvironment(base, overrides []string) []string {
-	merged := make([]string, 0, len(base)+len(overrides))
-	positions := make(map[string]int, len(base)+len(overrides))
+	// Avoid adding caller-controlled slice lengths for an allocation capacity:
+	// the sum can overflow int even though each individual slice length is valid.
+	merged := make([]string, 0, len(base))
+	positions := make(map[string]int, len(base))
 	set := func(entry string) {
 		key, _, ok := strings.Cut(entry, "=")
 		if !ok || key == "" {
