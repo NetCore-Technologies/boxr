@@ -1,6 +1,8 @@
 name: Code scanning alert inventory
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_run:
     workflows:
       - Push on main
@@ -14,7 +16,7 @@ permissions:
 jobs:
   inventory:
     name: Inventory open code scanning alerts
-    if: github.event.workflow_run.head_branch == 'main'
+    if: github.ref == 'refs/heads/main' || github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Retrieve current open alerts
