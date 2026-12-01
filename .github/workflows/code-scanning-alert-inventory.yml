@@ -4,7 +4,7 @@ on:
   workflow_run:
     workflows:
       - Push on main
-      - Code Quality: Push on main
+      - "Code Quality: Push on main"
     types: [completed]
 
 permissions:
