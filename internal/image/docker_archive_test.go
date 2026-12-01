@@ -88,6 +88,29 @@ func FuzzCleanDockerArchivePath(f *testing.F) {
 	})
 }
 
+func TestApplyLayerArchiveRejectsHardLinkToSymlink(t *testing.T) {
+	root := t.TempDir()
+	layer, _ := dockerTestLayer(t,
+		dockerTestEntry{name: "real", data: []byte("regular file")},
+		dockerTestEntry{name: "alias", kind: tar.TypeSymlink, link: "real"},
+		dockerTestEntry{name: "copy", kind: tar.TypeLink, link: "alias"},
+	)
+	archive := filepath.Join(t.TempDir(), "hardlink-to-symlink.tar")
+	if err := os.WriteFile(archive, layer, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyLayerArchive(root, archive); err == nil {
+		t.Fatal("Docker layer hard link to a symlink was accepted")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "copy")); !os.IsNotExist(err) {
+		t.Fatalf("rejected hard link created a destination path: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "real"))
+	if err != nil || string(data) != "regular file" {
+		t.Fatalf("previous regular entry changed after rejection: data=%q err=%v", data, err)
+	}
+}
+
 func TestApplyLayerArchiveSupportsZstandard(t *testing.T) {
 	plain, _ := dockerTestLayer(t, dockerTestEntry{name: "usr/share/boxr-zstd", data: []byte("zstandard layer\n")})
 	var encoded bytes.Buffer
