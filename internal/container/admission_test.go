@@ -115,8 +115,12 @@ func TestAdmissionPolicyConditionsFailClosed(t *testing.T) {
 		"missing SELinux":           func(r *AdmissionRequest) { r.Options.SELinuxLabel = "" },
 		"extra mount":               func(r *AdmissionRequest) { r.Options.TmpfsMounts = []TmpfsMount{{Target: "/tmp"}} },
 		"missing capability drop":   func(r *AdmissionRequest) { r.Options.DropCapabilities = []string{"NET_RAW"} },
-		"too many ports":            func(r *AdmissionRequest) { r.Options.PublishedPorts = []PortMapping{{HostPort: 8080, ContainerPort: 80}, {HostPort: 8443, ContainerPort: 443}, {HostPort: 9000, ContainerPort: 9000}} },
-		"wrong digest":              func(r *AdmissionRequest) { r.ImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+		"too many ports": func(r *AdmissionRequest) {
+			r.Options.PublishedPorts = []PortMapping{{HostPort: 8080, ContainerPort: 80}, {HostPort: 8443, ContainerPort: 443}, {HostPort: 9000, ContainerPort: 9000}}
+		},
+		"wrong digest": func(r *AdmissionRequest) {
+			r.ImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
