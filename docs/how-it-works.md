@@ -2,6 +2,16 @@
 
 This document describes the runtime currently implemented in the repository. It distinguishes available controls from features that remain out of scope.
 
+## Follow one container through the code
+
+For a first read, follow one boxr run from the CLI into the runtime:
+
+1. Start at [cmd/boxr/main.go](../cmd/boxr/main.go): command dispatch and the host-side run path.
+2. Follow [internal/container/run.go](../internal/container/run.go): namespace creation, helper startup and the parent/child hand-off.
+3. Read [internal/container/cgroup.go](../internal/container/cgroup.go): cgroup v2 creation, controller checks and resource limits.
+4. Read [internal/container/mounts.go](../internal/container/mounts.go) and [internal/rootfs/archive.go](../internal/rootfs/archive.go): mount setup and safe filesystem preparation.
+
+You do not need to understand the image store, Docker-compatible API, deployment planner, managed networks or volume tooling to understand this core path. Treat those as separate deep dives.
 ## Run lifecycle
 
 When a user runs `boxr run --memory 256m --cpus 1 --name worker -- /bin/sh`, the host-side CLI:
@@ -60,7 +70,7 @@ The current runtime is foreground/synchronous. `ps`, `inspect`, `events`, `logs`
 
 ## Current limitations
 
-- `--network none` is loopback-only. There is no veth pair, bridge, NAT, DNS resolver setup or network policy.
+- `--network none` is a private loopback-only mode. Boxr also provides explicit managed IPv4 bridge networks with veth attachment, IPAM, gateway routes, optional per-network NAT and TCP/UDP host-port publishing. This is a bounded feature set, not full Docker network or DNS-policy parity.
 - OverlayFS is available as a writable rootfs layer. The local single-layer Boxr OCI-layout store supports OCI Distribution pull/push for Boxr-format images; arbitrary multi-layer OCI/Docker application is not implemented.
 - The fixed `baseline` seccomp denylist is opt-in; there is no configurable allowlist, device filter or LSM policy manager.
 - Capability reduction and user namespace mappings are best-effort host-kernel-dependent controls; they do not imply a hardened sandbox.
