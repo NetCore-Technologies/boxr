@@ -228,7 +228,14 @@ func openSecretSourceNoSymlinks(sourcePath string) (*os.File, error) {
 		next, openErr := unix.Openat(fd, component, flags, 0)
 		_ = unix.Close(fd)
 		if openErr != nil {
-			return nil, fmt.Errorf("open path component %q without following symlinks: %w", component, openErr)
+			switch {
+			case errors.Is(openErr, unix.ELOOP):
+				return nil, fmt.Errorf("secret source must be a regular non-symlink file (component %q): %w", component, openErr)
+			case errors.Is(openErr, unix.ENOENT):
+				return nil, fmt.Errorf("inspect secret source component %q: %w", component, openErr)
+			default:
+				return nil, fmt.Errorf("open secret path component %q without following symlinks: %w", component, openErr)
+			}
 		}
 		fd = next
 	}
