@@ -327,12 +327,9 @@ func parseContainerID(value string) (int, error) {
 			return 0, fmt.Errorf("identity %q is not an unsigned integer", value)
 		}
 	}
-	parsed, err := strconv.ParseUint(value, 10, 32)
-	if err != nil {
+	parsed, err := strconv.ParseUint(value, 10, strconv.IntSize)
+	if err != nil || parsed > uint64(^uint32(0)) {
 		return 0, fmt.Errorf("invalid numeric identity %q", value)
-	}
-	if parsed > uint64(^uint(0)>>1) {
-		return 0, fmt.Errorf("numeric identity %q does not fit this platform's int type", value)
 	}
 	return int(parsed), nil
 }

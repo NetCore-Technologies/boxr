@@ -686,13 +686,6 @@ func resolveCopyUpSource(rootPath, mountTarget string) (string, bool, error) {
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath {
 		return "", false, fmt.Errorf("copy-up rootfs must be a clean absolute path")
 	}
-	rootInfo, err := os.Lstat(rootPath)
-	if err != nil {
-		return "", false, fmt.Errorf("inspect copy-up rootfs: %w", err)
-	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return "", false, fmt.Errorf("copy-up rootfs must be a real directory")
-	}
 	if !filepath.IsAbs(mountTarget) || filepath.Clean(mountTarget) != mountTarget || mountTarget == string(filepath.Separator) {
 		return "", false, fmt.Errorf("copy-up mount target must be a clean absolute non-root path")
 	}

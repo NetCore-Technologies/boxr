@@ -867,13 +867,13 @@ func parseDockerfileCopyOwner(value string) (*dockerfileCopyOwner, error) {
 	if !ok || uidText == "" || gidText == "" || strings.Contains(gidText, ":") {
 		return nil, fmt.Errorf("numeric UID:GID is required; named users and groups are not supported")
 	}
-	uid, err := strconv.ParseUint(uidText, 10, 32)
-	if err != nil || uid == uint64(^uint32(0)) || uid > uint64(^uint(0)>>1) {
-		return nil, fmt.Errorf("UID must be a decimal value between 0 and the platform's maximum int")
+	uid, err := strconv.ParseUint(uidText, 10, strconv.IntSize)
+	if err != nil || uid == uint64(^uint32(0)) {
+		return nil, fmt.Errorf("UID must be a decimal value between 0 and 4294967294 that fits this platform")
 	}
-	gid, err := strconv.ParseUint(gidText, 10, 32)
-	if err != nil || gid == uint64(^uint32(0)) || gid > uint64(^uint(0)>>1) {
-		return nil, fmt.Errorf("GID must be a decimal value between 0 and the platform's maximum int")
+	gid, err := strconv.ParseUint(gidText, 10, strconv.IntSize)
+	if err != nil || gid == uint64(^uint32(0)) {
+		return nil, fmt.Errorf("GID must be a decimal value between 0 and 4294967294 that fits this platform")
 	}
 	return &dockerfileCopyOwner{UID: int(uid), GID: int(gid)}, nil
 }
