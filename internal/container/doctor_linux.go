@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -16,7 +17,7 @@ const capSysAdmin = 21
 
 // Doctor inspects the current Linux host without changing system state.
 func Doctor() []Diagnostic {
-	checks := make([]Diagnostic, 0, 8)
+	checks := make([]Diagnostic, 0, 12)
 	checks = append(checks, Diagnostic{
 		Name:   "Platform",
 		Status: DiagnosticOK,
@@ -36,7 +37,7 @@ func Doctor() []Diagnostic {
 		checks = append(checks, Diagnostic{
 			Name:   namespace + " namespace",
 			Status: DiagnosticOK,
-			Detail: "kernel namespace handle is available",
+			Detail: "the current process has an inspectable namespace handle; creation of a new namespace is checked when a workload starts",
 		})
 	}
 
@@ -52,6 +53,8 @@ func Doctor() []Diagnostic {
 
 	checks = append(checks, userNamespaceDiagnostics()...)
 	checks = append(checks, landlockDiagnostics()...)
+	checks = append(checks, overlayDiagnostics()...)
+	checks = append(checks, seccompDiagnostics()...)
 	checks = append(checks, lsmDiagnostics()...)
 	checks = append(checks, capabilityStateDiagnostics()...)
 	checks = append(checks, cgroupDiagnostics()...)
@@ -76,6 +79,87 @@ func landlockDiagnostics() []Diagnostic {
 		Name:   "Landlock",
 		Status: DiagnosticOK,
 		Detail: fmt.Sprintf("kernel Landlock ABI version %d is available for optional filesystem policies", version),
+	}}
+}
+
+// overlayDiagnostics reports only whether the kernel currently registers
+// OverlayFS. A registration does not prove that the caller may mount it or
+// that a particular backing filesystem supports the requested mount options.
+func overlayDiagnostics() []Diagnostic {
+	return overlayDiagnosticsAt("/proc/filesystems")
+}
+
+func overlayDiagnosticsAt(filesystemsPath string) []Diagnostic {
+	data, err := os.ReadFile(filesystemsPath)
+	if err != nil {
+		return []Diagnostic{{
+			Name:   "OverlayFS",
+			Status: DiagnosticWarn,
+			Detail: fmt.Sprintf("cannot inspect %s: %v; OverlayFS mount readiness cannot be confirmed", filesystemsPath, err),
+		}}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[1] == "overlay" {
+			return []Diagnostic{{
+				Name:   "OverlayFS",
+				Status: DiagnosticOK,
+				Detail: "the kernel currently registers OverlayFS; caller mount permissions and backing-filesystem compatibility are checked when a workload starts",
+			}}
+		}
+	}
+	return []Diagnostic{{
+		Name:   "OverlayFS",
+		Status: DiagnosticWarn,
+		Detail: "the kernel does not currently list OverlayFS in /proc/filesystems; it may be a loadable module or disabled, so mount readiness is not established",
+	}}
+}
+
+// seccompDiagnostics verifies that the current Linux architecture has a
+// compiled Boxr filter backend and that the kernel advertises every action
+// used by the baseline and custom filters. It never installs a filter.
+func seccompDiagnostics() []Diagnostic {
+	return seccompDiagnosticsAt("/proc/sys/kernel/seccomp/actions_avail", runtime.GOARCH)
+}
+
+func seccompDiagnosticsAt(actionsPath, architecture string) []Diagnostic {
+	if architecture != "amd64" && architecture != "arm64" {
+		return []Diagnostic{{
+			Name:   "Seccomp",
+			Status: DiagnosticWarn,
+			Detail: fmt.Sprintf("Boxr's seccomp BPF backend is not implemented for Linux architecture %q (supported: amd64, arm64)", architecture),
+		}}
+	}
+	data, err := os.ReadFile(actionsPath)
+	if err != nil {
+		return []Diagnostic{{
+			Name:   "Seccomp",
+			Status: DiagnosticWarn,
+			Detail: fmt.Sprintf("cannot inspect kernel seccomp actions at %s: %v; filter action support cannot be confirmed", actionsPath, err),
+		}}
+	}
+	available := make(map[string]bool)
+	for _, action := range strings.Fields(string(data)) {
+		available[action] = true
+	}
+	required := []string{"kill_process", "errno", "allow"}
+	missing := make([]string, 0, len(required))
+	for _, action := range required {
+		if !available[action] {
+			missing = append(missing, action)
+		}
+	}
+	if len(missing) > 0 {
+		return []Diagnostic{{
+			Name:   "Seccomp",
+			Status: DiagnosticWarn,
+			Detail: "kernel seccomp action list is missing actions used by Boxr filters: " + strings.Join(missing, ", "),
+		}}
+	}
+	return []Diagnostic{{
+		Name:   "Seccomp",
+		Status: DiagnosticOK,
+		Detail: fmt.Sprintf("Boxr has a seccomp BPF backend for %s and the kernel advertises kill_process, errno and allow actions; filter installation is verified at workload startup", architecture),
 	}}
 }
 
@@ -109,7 +193,7 @@ func userNamespaceDiagnostics() []Diagnostic {
 		checks = append(checks, Diagnostic{
 			Name:   "User namespace",
 			Status: DiagnosticOK,
-			Detail: fmt.Sprintf("user namespaces are enabled; user.max_user_namespaces is %d", maximum),
+			Detail: fmt.Sprintf("user namespace quota is non-zero (user.max_user_namespaces=%d); caller-specific kernel and LSM policy may still prevent creation", maximum),
 		})
 	}
 

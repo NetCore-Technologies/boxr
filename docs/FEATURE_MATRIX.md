@@ -2,7 +2,7 @@
 
 The CLI exposes this same inventory through `boxr features` and `boxr features --json`. This document is generated from the feature registry and checked by the CLI test suite.
 
-**Inventory size: 947 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
+**Inventory size: 949 capabilities.** Each entry maps to implemented behaviour, an explicit sub-control, or a testable tooling target.
 
 
 ## Implemented capabilities
@@ -973,3 +973,6 @@ The CLI exposes this same inventory through `boxr features` and `boxr features -
 945. requested capability drops clear ambient capabilities and verify kernel postconditions across all capability sets including the bounding set
 946. sealed memfd secret injection creates workload-owned mode-0400 files in a private read-only /run/secrets tmpfs without persisting source paths or exposing secret values in helper argv or environment
 947. file-backed Compose secrets resolve transient host sources validate private files and are re-supplied through sealed descriptors without serializing source paths
+
+948. read-only Linux OverlayFS diagnostics report kernel registration without claiming mount permission or backing-filesystem compatibility
+949. read-only Linux seccomp diagnostics verify the current architecture backend and required kill_process errno and allow kernel actions
