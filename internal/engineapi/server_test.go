@@ -4056,7 +4056,7 @@ func TestDockerCreateRejectsUnsafeSecretSourcesBeforeCreatingState(t *testing.T)
 		wantError string
 	}{
 		{name: "relative source", secrets: []dockerSecretReference{{Name: "token", Source: "relative/file"}}, wantError: "absolute"},
-		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "inspect"}
+		{name: "missing source", secrets: []dockerSecretReference{{Name: "token", Source: missingSource}}, wantError: "inspect"},
 		{name: "symlink source", secrets: []dockerSecretReference{{Name: "token", Source: symlinkSource}}, wantError: "regular"},
 		{name: "group readable source", secrets: []dockerSecretReference{{Name: "token", Source: publicSource}}, wantError: "permissions"},
 		{name: "invalid name", secrets: []dockerSecretReference{{Name: "../token", Source: privateSource}}, wantError: "Name"},
