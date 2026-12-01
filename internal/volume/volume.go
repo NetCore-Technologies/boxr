@@ -464,6 +464,15 @@ func copyUpRootFSTree(source, destination string) (int64, int64, error) {
 // verified image rootfs. Non-empty volumes are never modified. Traversal is
 // bounded, special files are rejected, and symlinks are copied without being
 // followed so their targets retain their container-root semantics.
+func readVolumeRootDir(root *os.Root, path string) ([]os.DirEntry, error) {
+	directory, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	return directory.ReadDir(-1)
+}
+
 func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -486,7 +495,7 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 	}
 	defer destinationRoot.Close()
 
-	destinationEntries, err := destinationRoot.ReadDir(".")
+	destinationEntries, err := readVolumeRootDir(destinationRoot, ".")
 	if err != nil {
 		return fmt.Errorf("inspect volume %q before copy-up: %w", name, err)
 	}
@@ -519,7 +528,7 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 		return fmt.Errorf("open staged volume copy-up tree: %w", err)
 	}
 	defer stagedRoot.Close()
-	stagedEntries, err := stagedRoot.ReadDir(".")
+	stagedEntries, err := readVolumeRootDir(stagedRoot, ".")
 	if err != nil {
 		return fmt.Errorf("read staged volume copy-up: %w", err)
 	}
@@ -529,7 +538,7 @@ func CopyUpFromRootFS(name, rootPath, mountTarget string) error {
 
 	// Recheck immediately before publication. The rooted destination keeps
 	// each lookup and write inside this volume even if an entry changes.
-	destinationEntries, err = destinationRoot.ReadDir(".")
+	destinationEntries, err = readVolumeRootDir(destinationRoot, ".")
 	if err != nil {
 		return fmt.Errorf("recheck volume %q before copy-up: %w", name, err)
 	}
@@ -599,7 +608,7 @@ func publishCopyUpTree(source string, destinationRoot *os.Root) error {
 			if err := sourceRoot.Chmod(sourcePath, 0700); err != nil {
 				return fmt.Errorf("make staged image directory readable for publication %s: %w", sourcePath, err)
 			}
-			entries, err := sourceRoot.ReadDir(sourcePath)
+			entries, err := readVolumeRootDir(sourceRoot, sourcePath)
 			if err != nil {
 				return fmt.Errorf("read staged directory %s: %w", sourcePath, err)
 			}
@@ -657,7 +666,7 @@ func publishCopyUpTree(source string, destinationRoot *os.Root) error {
 		return nil
 	}
 
-	entries, err := sourceRoot.ReadDir(".")
+	entries, err := readVolumeRootDir(sourceRoot, ".")
 	if err != nil {
 		return fmt.Errorf("read staged volume tree: %w", err)
 	}
