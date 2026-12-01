@@ -24,6 +24,37 @@ func TestValidateDockerBindSourceRejectsSymlinkComponents(t *testing.T) {
 	}
 }
 
+func TestValidateDockerBindSourceRejectsRootAndNonCanonicalPaths(t *testing.T) {
+	if err := validateDockerBindSource(string(os.PathSeparator)); err == nil {
+		t.Fatal("host filesystem root was accepted as a bind source")
+	}
+
+	parent := t.TempDir()
+	unclean := filepath.Dir(parent) + string(os.PathSeparator) +
+		filepath.Base(parent) + string(os.PathSeparator) + ".." +
+		string(os.PathSeparator) + filepath.Base(parent) + string(os.PathSeparator) + "source"
+	if filepath.Clean(unclean) == unclean {
+		t.Fatalf("test path is unexpectedly canonical: %q", unclean)
+	}
+	if err := validateDockerBindSource(unclean); err == nil {
+		t.Fatal("bind source containing parent traversal was accepted")
+	}
+}
+
+func TestValidateDockerBindSourceRejectsMissingComponents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "source")
+	if err := validateDockerBindSource(path); err == nil {
+		t.Fatal("bind source with a missing parent was accepted")
+	}
+}
+
+func TestValidateDockerBindSourceAcceptsDirectory(t *testing.T) {
+	path := t.TempDir()
+	if err := validateDockerBindSource(path); err != nil {
+		t.Fatalf("valid directory bind source rejected: %v", err)
+	}
+}
+
 func TestValidateDockerBindSourceAcceptsRegularFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "source")
 	if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
