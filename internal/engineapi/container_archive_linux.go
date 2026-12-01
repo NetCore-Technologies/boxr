@@ -650,7 +650,9 @@ func resolveDockerSymlinkTarget(parent, linkTarget string, remaining []string) (
 	stack := make([]string, 0, capacity)
 	if !path.IsAbs(linkTarget) && parent != "" {
 		for _, component := range strings.Split(parent, "/") {
-			if !validDockerPathComponent(component) { return "", fmt.Errorf("invalid symlink parent") }
+			if !validDockerPathComponent(component) {
+				return "", fmt.Errorf("invalid symlink parent")
+			}
 			stack = append(stack, component)
 		}
 	}
@@ -659,19 +661,27 @@ func resolveDockerSymlinkTarget(parent, linkTarget string, remaining []string) (
 		case "", ".":
 			continue
 		case "..":
-			if len(stack) == 0 { return "", fmt.Errorf("target escapes the container root") }
+			if len(stack) == 0 {
+				return "", fmt.Errorf("target escapes the container root")
+			}
 			stack = stack[:len(stack)-1]
 		default:
-			if !validDockerPathComponent(component) { return "", fmt.Errorf("target contains an invalid path component") }
+			if !validDockerPathComponent(component) {
+				return "", fmt.Errorf("target contains an invalid path component")
+			}
 			stack = append(stack, component)
 		}
 	}
 	for _, component := range remaining {
-		if !validDockerPathComponent(component) { return "", fmt.Errorf("remaining path contains an invalid component") }
+		if !validDockerPathComponent(component) {
+			return "", fmt.Errorf("remaining path contains an invalid component")
+		}
 		stack = append(stack, component)
 	}
 	resolved := strings.Join(stack, "/")
-	if len(resolved) > maxDockerArchivePath { return "", fmt.Errorf("resolved symlink target exceeds %d bytes", maxDockerArchivePath) }
+	if len(resolved) > maxDockerArchivePath {
+		return "", fmt.Errorf("resolved symlink target exceeds %d bytes", maxDockerArchivePath)
+	}
 	return resolved, nil
 }
 const maxDockerArchiveSymlinks = 40

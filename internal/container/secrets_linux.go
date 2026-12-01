@@ -131,7 +131,9 @@ func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File
 	files := make([]*os.File, 0, len(sources))
 	var totalBytes int64
 	closeFiles := func() {
-		for _, file := range files { _ = file.Close() }
+		for _, file := range files {
+			_ = file.Close()
+		}
 	}
 	for index, source := range sources {
 		if source.Name != mounts[index].Name {
@@ -154,30 +156,36 @@ func openSecretSources(mounts []SecretMount, sources []SecretSource) ([]*os.File
 		}
 		opened, statErr := sourceFile.Stat()
 		if statErr != nil || !opened.Mode().IsRegular() {
-			_ = sourceFile.Close(); closeFiles()
+			_ = sourceFile.Close()
+			closeFiles()
 			return nil, fmt.Errorf("secret %q source must be a regular non-symlink file", source.Name)
 		}
 		if opened.Mode().Perm()&0077 != 0 {
-			_ = sourceFile.Close(); closeFiles()
+			_ = sourceFile.Close()
+			closeFiles()
 			return nil, fmt.Errorf("secret %q source permissions must not grant group or other access (use chmod 0600 or stricter)", source.Name)
 		}
 		if opened.Size() < 0 || opened.Size() > maxSecretBytes {
-			_ = sourceFile.Close(); closeFiles()
+			_ = sourceFile.Close()
+			closeFiles()
 			return nil, fmt.Errorf("secret %q exceeds the %d-byte limit", source.Name, maxSecretBytes)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(sourceFile, maxSecretBytes+1))
 		closeErr := sourceFile.Close()
 		if readErr != nil || closeErr != nil {
-			wipeSecretBytes(data); closeFiles()
+			wipeSecretBytes(data)
+			closeFiles()
 			return nil, fmt.Errorf("read secret %q source: %w", source.Name, errorsJoin(readErr, closeErr))
 		}
 		if len(data) > maxSecretBytes || int64(len(data)) != opened.Size() {
-			wipeSecretBytes(data); closeFiles()
+			wipeSecretBytes(data)
+			closeFiles()
 			return nil, fmt.Errorf("secret %q changed size or exceeds the %d-byte limit", source.Name, maxSecretBytes)
 		}
 		totalBytes += int64(len(data))
 		if totalBytes > maxTotalSecretBytes {
-			wipeSecretBytes(data); closeFiles()
+			wipeSecretBytes(data)
+			closeFiles()
 			return nil, fmt.Errorf("combined secrets exceed the %d-byte limit", maxTotalSecretBytes)
 		}
 		memfd, err := createSealedSecretMemfd(source.Name, data)
@@ -205,21 +213,30 @@ func openSecretSourceNoSymlinks(sourcePath string) (*os.File, error) {
 	}
 	components := strings.Split(relative, string(filepath.Separator))
 	fd, err := unix.Open(string(filepath.Separator), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil { return nil, fmt.Errorf("open filesystem root: %w", err) }
+	if err != nil {
+		return nil, fmt.Errorf("open filesystem root: %w", err)
+	}
 	for index, component := range components {
 		if component == "" || component == "." || component == ".." || !filepath.IsLocal(component) || filepath.Base(component) != component {
 			_ = unix.Close(fd)
 			return nil, fmt.Errorf("secret path contains a non-local component")
 		}
 		flags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
-		if index != len(components)-1 { flags |= unix.O_DIRECTORY }
+		if index != len(components)-1 {
+			flags |= unix.O_DIRECTORY
+		}
 		next, openErr := unix.Openat(fd, component, flags, 0)
 		_ = unix.Close(fd)
-		if openErr != nil { return nil, fmt.Errorf("open path component %q without following symlinks: %w", component, openErr) }
+		if openErr != nil {
+			return nil, fmt.Errorf("open path component %q without following symlinks: %w", component, openErr)
+		}
 		fd = next
 	}
 	file := os.NewFile(uintptr(fd), "boxr-secret-source")
-	if file == nil { _ = unix.Close(fd); return nil, fmt.Errorf("wrap secret source descriptor") }
+	if file == nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("wrap secret source descriptor")
+	}
 	return file, nil
 }
 
