@@ -149,7 +149,12 @@ func TestPublishCopyUpTreeNeverOverwritesExistingVolumeData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := publishCopyUpTree(stage, destination); err == nil {
+	destinationRoot, err := os.OpenRoot(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer destinationRoot.Close()
+	if err := publishCopyUpTree(stage, destinationRoot); err == nil {
 		t.Fatal("copy-up publication unexpectedly replaced an existing volume entry")
 	}
 	data, err := os.ReadFile(existing)
