@@ -58,23 +58,38 @@ func TestCgroupDiagnosticsAtReportsControllerState(t *testing.T) {
 		}
 	}
 
-	write("cgroup.controllers", "cpu memory pids")
-	write("cgroup.subtree_control", "+cpu +memory")
+	write("cgroup.controllers", "cpu memory io pids")
+	write("cgroup.subtree_control", "+cpu +memory +io +pids")
 	checks := cgroupDiagnosticsAt(root)
 	if len(checks) != 1 || checks[0].Status != DiagnosticOK {
 		t.Fatalf("fully delegated controllers = %#v, want one OK diagnostic", checks)
 	}
 
-	write("cgroup.subtree_control", "+cpu")
+	write("cgroup.subtree_control", "+cpu +io +pids")
 	checks = cgroupDiagnosticsAt(root)
 	if len(checks) != 1 || checks[0].Status != DiagnosticWarn || !strings.Contains(checks[0].Detail, "memory") {
 		t.Fatalf("missing memory delegation = %#v, want warning", checks)
 	}
 
-	write("cgroup.controllers", "pids")
+	write("cgroup.controllers", "memory io pids")
+	write("cgroup.subtree_control", "+memory +io +pids")
 	checks = cgroupDiagnosticsAt(root)
 	if len(checks) != 1 || checks[0].Status != DiagnosticWarn || !strings.Contains(checks[0].Detail, "cpu (not available)") {
-		t.Fatalf("missing controllers = %#v, want warning", checks)
+		t.Fatalf("missing CPU controller = %#v, want warning", checks)
+	}
+
+	write("cgroup.controllers", "cpu memory pids")
+	write("cgroup.subtree_control", "+cpu +memory +pids")
+	checks = cgroupDiagnosticsAt(root)
+	if len(checks) != 1 || checks[0].Status != DiagnosticWarn || !strings.Contains(checks[0].Detail, "io (not available)") {
+		t.Fatalf("missing I/O controller = %#v, want warning", checks)
+	}
+
+	write("cgroup.controllers", "cpu memory io")
+	write("cgroup.subtree_control", "+cpu +memory +io")
+	checks = cgroupDiagnosticsAt(root)
+	if len(checks) != 1 || checks[0].Status != DiagnosticWarn || !strings.Contains(checks[0].Detail, "pids (not available)") {
+		t.Fatalf("missing PID controller = %#v, want warning", checks)
 	}
 }
 
