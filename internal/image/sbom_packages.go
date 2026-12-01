@@ -289,7 +289,7 @@ func (report SBOM) SPDX() SPDXDocument {
 			SPDXID: id, Name: item.Name, VersionInfo: item.Version,
 			DownloadLocation: "NOASSERTION", FilesAnalyzed: false,
 			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION",
-			CopyrightText:    "NOASSERTION",
+			CopyrightText: "NOASSERTION",
 			ExternalRefs: []SPDXExternalReference{{
 				ReferenceCategory: "PACKAGE-MANAGER",
 				ReferenceType:     "purl",
