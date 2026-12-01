@@ -13,8 +13,8 @@ on:
 
 permissions:
   contents: read
-  security-events: read
   checks: read
+  security-events: read
 
 jobs:
   inventory:
@@ -25,9 +25,6 @@ jobs:
       - name: Retrieve current open alerts
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
           SCAN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           SOURCE_WORKFLOW: ${{ github.event.workflow_run.name || 'main push / scheduled inventory' }}
         shell: bash
@@ -35,9 +32,13 @@ jobs:
           set -euo pipefail
 
           # Wait for both generated CodeQL workflows on this exact commit.
-          # Their check-run names are repeated because the repository runs
-          # security and quality query suites independently.
+          # Their check-run names are repeated because security and quality
+          # query suites run independently.
           ready=false
+          go_total=0
+          go_done=0
+          js_total=0
+          js_done=0
           for attempt in $(seq 1 120); do
             checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SCAN_SHA}/check-runs?per_page=100")"
             go_total="$(jq '[.check_runs[] | select(.name == "Analyze (go)")] | length' <<<"$checks")"
@@ -89,49 +90,6 @@ jobs:
             echo
             echo "Analysis trigger: ${SOURCE_WORKFLOW}"
             echo "Commit: ${SCAN_SHA}"
-            echo "Open alerts: **$count**"
-            echo
-            if [ "$count" -eq 0 ]; then
-              echo "No open code-scanning alerts were returned by the API."
-            else
-              echo "| Alert | Tool / rule | Severity | Location |"
-              echo "|---:|---|---|---|"
-              jq -r '.[] | "| [#\(.number)](\(.url)) | \(.tool) / \(.rule_id) | \(.severity) | \(.path):\(.start_line) |"' "$alert_json"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          set -euo pipefail
-          alert_jsonl="$RUNNER_TEMP/code-scanning-alerts.jsonl"
-          alert_json="$RUNNER_TEMP/code-scanning-alerts.json"
-
-          gh api --paginate \
-            "repos/${GITHUB_REPOSITORY}/code-scanning/alerts?state=open&per_page=100" \
-            --jq '.[] | {
-              number: .number,
-              state: .state,
-              tool: (.tool.name // "unknown"),
-              rule_id: .rule.id,
-              rule: .rule.description,
-              severity: (.rule.severity // "unknown"),
-              path: (.most_recent_instance.location.path // "unknown"),
-              start_line: (.most_recent_instance.location.start_line // 0),
-              end_line: (.most_recent_instance.location.end_line // 0),
-              url: .html_url
-            }' > "$alert_jsonl"
-
-          jq -s 'sort_by(.number)' "$alert_jsonl" > "$alert_json"
-          count="$(jq 'length' "$alert_json")"
-
-          echo "Open code-scanning alerts: $count"
-          echo "Report for commit: ${{ github.event.workflow_run.head_sha }}"
-          echo "CODE_SCANNING_ALERTS_JSON_BEGIN"
-          cat "$alert_json"
-          echo "CODE_SCANNING_ALERTS_JSON_END"
-
-          {
-            echo "## Open code-scanning alerts"
-            echo
-            echo "Analysis workflow: ${{ github.event.workflow_run.name }}"
-            echo "Commit: ${{ github.event.workflow_run.head_sha }}"
             echo "Open alerts: **$count**"
             echo
             if [ "$count" -eq 0 ]; then
